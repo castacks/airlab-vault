@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=VT323&family=Share+Tech+Mono&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/ui.css?v=14">
+  <link rel="stylesheet" href="css/ui.css?v=15">
 </head>
 <body>
 <div class="crt">
@@ -25,50 +25,45 @@
   </header>
 
   <main>
-    <!-- HOME: scan or type an Andrew ID to start a session -->
+    <!-- HOME: enter an Andrew ID to start a session -->
     <section id="view-home" class="view active">
       <div class="home">
-        <div class="scanbox home-scan">
-          <div class="viewport">
-            <video id="video" muted playsinline></video>
-            <div class="reticle"></div>
-            <div id="cam-off" class="cam-off"><button id="btn-cam-start" class="small">TAP TO START CAMERA</button></div>
-          </div>
-          <div class="scan-tools">
-            <label class="small button">PHOTO<input id="file-scan" type="file" accept="image/*" hidden></label>
-            <button id="btn-type" class="small">TYPE CODE</button>
-          </div>
+        <div class="home-hero">
+          <div id="mascot" class="mascot"></div>
+          <div class="bubble" id="greet">HI! ENTER YOUR ANDREW ID TO GET STARTED.</div>
         </div>
-        <div class="home-side">
-          <div class="home-hero">
-            <div id="mascot" class="mascot"></div>
-            <div class="bubble" id="greet">HI! TYPE YOUR ANDREW ID TO START.</div>
-          </div>
-          <h1 class="welcome">YOUR <span>ANDREW ID</span></h1>
-          <p class="dim">type it to see your items · scan item labels any time</p>
-          <form id="form-login" class="row login" autocomplete="off">
-            <input id="login-id" placeholder="andrew id" autocapitalize="none" autocorrect="off" spellcheck="false">
-            <button class="small primary">GO <svg class="ico" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 1 L9 5 L2 9 Z" fill="currentColor"/></svg></button>
-          </form>
-          <div id="remembered" class="row remembered" hidden>
-            <button id="btn-continue" class="small primary"></button>
-            <button id="btn-forget" class="small ghost">NOT YOU?</button>
-          </div>
-          <div id="held" class="held" hidden></div>
-          <div class="vaults" id="vaults"></div>
-          <div class="home-links full-only">
-            <button class="small ghost" data-view-go="inv">BROWSE INVENTORY</button>
-            <button class="small ghost" id="btn-home-add">ADD NEW ITEM</button>
-          </div>
+        <h1 class="welcome">ENTER YOUR <span>ANDREW ID</span></h1>
+        <form id="form-login" class="row login" autocomplete="off">
+          <input id="login-id" placeholder="andrew id" autocapitalize="none" autocorrect="off" spellcheck="false">
+          <button class="small primary">GO <svg class="ico" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 1 L9 5 L2 9 Z" fill="currentColor"/></svg></button>
+        </form>
+        <div id="remembered" class="row remembered" hidden>
+          <button id="btn-continue" class="small primary"></button>
+          <button id="btn-forget" class="small ghost">NOT YOU?</button>
+        </div>
+        <div class="vaults" id="vaults"></div>
+        <div class="home-links full-only">
+          <button class="small ghost" data-view-go="inv">BROWSE INVENTORY</button>
+          <button class="small ghost" id="btn-home-add">ADD NEW ITEM</button>
         </div>
       </div>
     </section>
 
-    <!-- SESSION: one list for checking out and returning -->
+    <!-- SESSION: one list for checking out and returning; the camera only runs here -->
     <section id="view-session" class="view">
       <div class="session">
         <div class="session-scan">
-          <div class="viewport-slot" id="session-cam-slot"></div>
+          <div class="scanbox">
+            <div class="viewport">
+              <video id="video" muted playsinline></video>
+              <div class="reticle"></div>
+              <div id="cam-off" class="cam-off"><button id="btn-cam-start" class="small">TAP TO START CAMERA</button></div>
+            </div>
+            <div class="scan-tools">
+              <label class="small button">PHOTO<input id="file-scan" type="file" accept="image/*" hidden></label>
+              <button id="btn-type" class="small">TYPE CODE</button>
+            </div>
+          </div>
           <p class="prompt">&gt; SCAN ITEMS TO ADD THEM</p>
           <div class="scan-tools session-tools">
             <button id="btn-pick" class="small">ADD FROM LIST</button>
@@ -260,6 +255,6 @@
   </div>
   <div id="toast" class="toast"></div>
 </div>
-<script type="module" src="js/app.js?v=14"></script>
+<script type="module" src="js/app.js?v=15"></script>
 </body>
 </html>

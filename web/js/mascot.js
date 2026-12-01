@@ -2,9 +2,8 @@
 // AirLab logo: a rounded body with a camera-lens eye, two rotor arms and A-frame landing legs,
 // wearing an AirLab scarf. Drawn with currentColor so it tints with the theme.
 // Moods: idle, scan, happy, error, sleep. Tricks: flip, dart-r, dart-l, hop, look.
-// Motion is choreographed as a planar two-rotor craft: the only forces are each rotor's thrust (along the
-// body's up axis) and gravity, so it tilts before it translates and spins up/brakes every rotation.
-// Each rotor's disc brightness shows its thrust (see the trick keyframes in ui.css).
+// Trick motion is simulated, not hand-keyed: tools/mascot-anim.mjs flies a planar two-rotor drone (thrust,
+// gravity, inertia) and writes the sampled frames into ui.css, lighting each rotor's disc by its thrust.
 
 const ROTOR = (x, side) => `
   <g class="rotor-${side}" transform="translate(${x} 34)">
@@ -15,8 +14,8 @@ const ROTOR = (x, side) => `
   </g>`;
 
 export const MASCOT_SVG = `
-<svg class="rotor" viewBox="0 0 260 240" role="img" aria-label="Rotor, the AirLab mascot">
-  <ellipse class="shadow" cx="130" cy="226" rx="56" ry="6"/>
+<svg class="rotor" viewBox="0 0 260 226" role="img" aria-label="Rotor, the AirLab mascot">
+  <ellipse class="shadow" cx="130" cy="212" rx="56" ry="6"/>
   <g class="hover-group">
   <g class="body-group">
     ${ROTOR(46, 'l')}${ROTOR(214, 'r')}
@@ -25,8 +24,8 @@ export const MASCOT_SVG = `
 
     <!-- A-frame legs -->
     <g class="legs">
-      <path class="stroke" d="M120 96 L96 206 M140 96 L164 206 M106 160 H154"/>
-      <path class="stroke" d="M86 208 H106 M154 208 H174"/>
+      <path class="stroke" d="M120 96 L99 194 M140 96 L161 194 M108 152 H152"/>
+      <path class="stroke" d="M89 196 H109 M151 196 H171"/>
     </g>
 
     <!-- fuselage -->
@@ -55,9 +54,9 @@ export const MASCOT_SVG = `
   </g>
 </svg>`;
 
-// Idle tricks and how long each runs (ms); keep in sync with the keyframe durations in ui.css.
-const TRICKS = { 'dart-r': 2600, 'dart-l': 2600, hop: 3200, look: 1600, flip: 1500 };
-const IDLE_PICKS = ['dart-r', 'dart-l', 'hop', 'look', 'look', 'dart-r', 'flip'];
+// How long each trick runs (ms); matches the durations printed by tools/mascot-anim.mjs.
+const TRICKS = { 'dart-r': 3800, 'dart-l': 3800, hop: 3200, flip: 3900, look: 1600 };
+const IDLE_PICKS = ['dart-r', 'dart-l', 'hop', 'look', 'look'];
 
 export function mountMascot(el, { idleTricks = true } = {}) {
   el.innerHTML = MASCOT_SVG;
@@ -76,7 +75,7 @@ export function mountMascot(el, { idleTricks = true } = {}) {
       if ((svg.dataset.mood || 'idle') === 'idle' && Math.random() < 0.5 && document.visibilityState === 'visible') {
         trick(IDLE_PICKS[Math.floor(Math.random() * IDLE_PICKS.length)]);
       }
-    }, 9000);
+    }, 12000);
   }
 
   return {
@@ -86,7 +85,6 @@ export function mountMascot(el, { idleTricks = true } = {}) {
       svg.dataset.mood = mood;
       clearTimeout(moodTimer);
       if (mood === 'happy') trick('flip');
-      if (mood === 'error') trick('sputter', 1800);
       if (holdMs) moodTimer = setTimeout(() => { svg.dataset.mood = 'idle'; }, holdMs);
     },
     destroy() { clearInterval(trickTimer); },

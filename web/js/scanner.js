@@ -61,7 +61,7 @@ export class Scanner {
           if (codes.length) this.emit(codes[0]);
         }
       } catch { /* transient decode errors are normal */ }
-      this.timer = setTimeout(tick, 120);
+      this.timer = setTimeout(tick, 200); // ~5 reads/s is plenty and leaves the CPU for the UI
     };
     tick();
   }

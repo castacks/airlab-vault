@@ -33,7 +33,6 @@ if (!settings.deviceId) {
 let api = makeApi();
 let catalog = { items: [], locations: [], groups: {} };
 let session = null;     // { user, recipient, note, order: [serial], targets: Map(serial -> ME | location_id) }
-let held = [];          // items scanned on the home screen before anyone identified
 let adminPin = null;    // set while SYS is unlocked
 let localOnlyUnlock = false;
 let pendingPhoto = null;
@@ -111,10 +110,8 @@ function currentView() { return $('.view.active')?.id.replace('view-', ''); }
 function showView(name) {
   $$('.view').forEach(v => v.classList.toggle('active', v.id === `view-${name}`));
   $$('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.view === name));
-  // The camera block lives on the home screen and moves into the session screen.
-  if (name === 'session') $('#session-cam-slot').append($('.home-scan'));
-  if (name === 'home') $('.home').prepend($('.home-scan'));
-  if (name === 'home' || name === 'session') startCamera(); else stopCamera();
+  // The camera only runs while someone is signed in.
+  if (name === 'session') startCamera(); else stopCamera();
   if (name === 'home') renderHome();
   if (name === 'inv') renderInventory();
   if (name === 'log') renderLog();
@@ -247,20 +244,16 @@ async function onScan(raw) {
   const hit = lookup(raw);
   const view = currentView();
 
-  // People sign in by typing their Andrew ID: the QR on the back of a CMU ID is the same on every
-  // card, so a scanned code can only ever mean an item.
-  if (!hit) {
-    sfx.bad();
-    toast(view === 'home' ? 'NOT AN ITEM LABEL · TYPE YOUR ANDREW ID TO START' : 'NOT AN AL- ITEM LABEL', 'bad');
-    return;
-  }
-  if (view === 'home') holdItem(hit.serial);
-  else if (view === 'session' && session) await sessionScan(hit.serial);
+  // People sign in by typing their Andrew ID (the QR on a CMU ID is the same on every card),
+  // so a scanned code can only ever mean an item.
+  if (view !== 'session' || !session) return;
+  if (!hit) { sfx.bad(); toast('NOT AN AL- ITEM LABEL', 'bad'); return; }
+  await sessionScan(hit.serial);
 }
 
 async function typeCode() {
   bumpActivity();
-  const r = await modal('TYPE CODE', `<p class="dim">The number on an item's AL- label${currentView() === 'home' ? ' (your Andrew ID goes in the box on the right)' : ''}.</p>
+  const r = await modal('TYPE CODE', `<p class="dim">The number on an item's AL- label.</p>
     <input name="code" placeholder="12 or AL-12" inputmode="numeric" autocomplete="off">`,
     [{ label: 'CANCEL', value: 'cancel' }, { label: 'ADD', value: 'ok', primary: true }]);
   if (r.action !== 'ok' || !r.fields.code) return;
@@ -294,16 +287,6 @@ function renderHome() {
   const who = !settings.kioskMode && settings.lastUser;
   $('#remembered').hidden = !who;
   if (who) $('#btn-continue').textContent = `CONTINUE AS ${who.toUpperCase()}`;
-  $('#held').hidden = !held.length;
-  $('#held').innerHTML = held.length ? `<b>${held.length} ITEM${held.length > 1 ? 'S' : ''} READY:</b> ${held.map(s => esc(itemBySerial(s)?.name || s)).join(', ')}
-    <div class="dim">Now type your Andrew ID.</div>` : '';
-}
-
-function holdItem(serial) {
-  if (!held.includes(serial)) held.push(serial);
-  sfx.ok();
-  toast(`${itemBySerial(serial)?.name || serial} · NOW TYPE YOUR ANDREW ID`);
-  renderHome();
 }
 
 function startSession(user) {
@@ -315,18 +298,14 @@ function startSession(user) {
   for (const it of catalog.items) {
     if (it.status === 'out' && String(it.holder || '').toLowerCase() === user) addRow(normalizeSerial(it.serial), ME);
   }
-  const pending = held;
-  held = [];
   $('#login-id').value = '';
   showView('session');
-  for (const s of pending) sessionScan(s, true);
   renderSession();
   toast(`HELLO, ${user.toUpperCase()}`);
 }
 
 function endSession() {
   session = null;
-  held = [];
   goHome();
 }
 
@@ -924,7 +903,6 @@ setInterval(() => {
   const view = currentView();
   if (view === 'home') {
     if (idle > SLEEP_MS) mascot.set('sleep');
-    if (held.length && idle > 2 * 60_000) { held = []; renderHome(); }
     if (adminPin && idle > IDLE_MS) lock();
     return;
   }
@@ -955,9 +933,8 @@ function tickClock() {
 }
 
 const TIPS = [
-  'HI! TYPE YOUR ANDREW ID TO START.',
-  'TAP ME FOR A BARREL ROLL!',
-  'YOU CAN SCAN ITEMS FIRST, THEN TYPE YOUR ID.',
+  'HI! ENTER YOUR ANDREW ID TO GET STARTED.',
+  'TAP ME FOR A FLIP!',
   'NO LABEL? REGISTER IT AFTER YOU SIGN IN.',
   'LEAVE A NOTE WHEN YOU SHARE GEAR.',
 ];
@@ -1063,7 +1040,7 @@ mascot.el.addEventListener('click', () => {
   startGame({
     items: catalog.items,
     beep: (f, ms, type) => beep(f, ms, type),
-    onExit: () => { bumpActivity(); if (['home', 'session'].includes(currentView())) startCamera(); },
+    onExit: () => { bumpActivity(); if (currentView() === 'session') startCamera(); },
   });
 });
 
@@ -1077,7 +1054,7 @@ window.addEventListener('offline', renderStatus);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') {
     keepAwake();
-    if (['home', 'session'].includes(currentView())) startCamera();
+    if (currentView() === 'session') startCamera();
   } else {
     scanner.stop();
   }
