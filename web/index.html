@@ -64,6 +64,11 @@
         </div>
         <div class="side">
           <div id="who" class="who"></div>
+          <div class="row extras">
+            <button id="btn-note" class="small ghost">+ NOTE</button>
+            <button id="btn-for" class="small ghost" hidden>FOR SOMEONE ELSE</button>
+          </div>
+          <p id="flow-extra" class="dim"></p>
           <ul id="cart" class="cart"></ul>
           <div class="flow-actions">
             <button id="btn-cancel" class="small ghost">CANCEL</button>
@@ -92,12 +97,52 @@
     <section id="view-inv" class="view">
       <div class="inv-head">
         <input id="inv-search" type="search" placeholder="SEARCH NAME / SERIAL / HOLDER" autocomplete="off">
+        <button id="btn-add-item" class="small primary">+ ADD ITEM</button>
         <select id="inv-filter">
           <option value="">ALL</option><option value="in">IN</option><option value="out">OUT</option>
           <option value="retired">RETIRED</option>
         </select>
       </div>
       <ul id="inv-list" class="inv-list"></ul>
+    </section>
+
+    <!-- ITEM (add / edit) -->
+    <section id="view-item" class="view">
+      <form id="form-item" class="panel" autocomplete="off">
+        <h2 id="item-title">ADD ITEM</h2>
+        <label>SERIAL
+          <span class="row serial-row">
+            <span class="prefix">AL-</span>
+            <input name="serialNum" inputmode="numeric" pattern="[0-9]*" maxlength="8">
+            <span id="serial-preview" class="serial-preview"></span>
+            <button type="button" id="btn-item-scan" class="small">SCAN LABEL</button>
+          </span>
+        </label>
+        <label>NAME <input name="name" required></label>
+        <label>DESCRIPTION <textarea name="description" rows="2"></textarea></label>
+        <div class="row">
+          <label>CATEGORY <input name="category" list="cat-list"></label>
+          <label>HOME <select name="home_location"></select></label>
+        </div>
+        <div class="row">
+          <label>GROUPS <input name="groups" list="grp-list" placeholder="blank = anyone (e.g. pilots, staff)" autocapitalize="none"></label>
+          <label>ALT CODE <input name="alt_code" placeholder="optional: other barcode on the item"></label>
+        </div>
+        <label id="added-by-wrap">YOUR ANDREW ID <input name="added_by" placeholder="andrew id" autocapitalize="none"></label>
+        <label class="check admin-only"><input type="checkbox" name="retired"> RETIRED (keeps its serial)</label>
+        <div class="row photo-row">
+          <img id="item-thumb" alt="" hidden>
+          <label class="small button">TAKE / PICK PHOTO <input id="item-photo" type="file" accept="image/*" hidden></label>
+        </div>
+        <div class="row">
+          <button id="btn-item-save" class="small primary">SAVE</button>
+          <button type="button" id="btn-item-label" class="small">PRINT LABEL</button>
+          <button type="button" id="btn-item-delete" class="small ghost danger admin-only">DELETE</button>
+          <button type="button" id="btn-item-back" class="small ghost">BACK</button>
+        </div>
+        <p id="item-msg" class="dim"></p>
+        <datalist id="cat-list"></datalist>
+      </form>
     </section>
 
     <!-- LOG -->
@@ -120,7 +165,7 @@
       <div id="sys-open" hidden>
         <div class="subtabs">
           <button data-sub="settings" class="active">KIOSK</button>
-          <button data-sub="item">ITEM EDITOR</button>
+          <button data-sub="groups">GROUPS</button>
           <button data-sub="labels">LABELS</button>
           <button id="btn-lock" class="ghost">LOCK</button>
         </div>
@@ -128,9 +173,9 @@
         <form id="form-settings" class="subpanel active panel" data-sub-panel="settings">
           <label>LOCATION <select name="location"></select></label>
           <label>ADD LOCATION <span class="row"><input id="new-loc" placeholder="e.g. NSH B-Level Cage"><button type="button" id="btn-add-loc" class="small">ADD</button></span></label>
-          <label>KIOSK ID <input name="kioskId"></label>
-          <label>API URL <input name="apiUrl" placeholder="blank = demo mode (local only)"></label>
-          <label>KIOSK TOKEN <input name="token"></label>
+          <label>DEVICE ID <input name="deviceId" readonly></label>
+          <label>KIOSK TOKEN <input name="token" placeholder="optional: from the Kiosks tab"></label>
+          <label>API URL <input name="apiUrl" placeholder="blank = AirLab server · type demo for offline demo"></label>
           <label class="check"><input type="checkbox" name="requireIdForCheckin"> REQUIRE ID FOR CHECK IN</label>
           <label class="check"><input type="checkbox" name="sound"> SOUND</label>
           <div class="row">
@@ -141,34 +186,23 @@
           <p id="settings-msg" class="dim"></p>
         </form>
 
-        <form id="form-item" class="subpanel panel" data-sub-panel="item">
-          <div class="row"><label>SERIAL <input name="serial" placeholder="blank = next free"></label>
-            <button type="button" id="btn-item-scan" class="small">SCAN TO LOAD</button></div>
-          <label>NAME <input name="name" required></label>
-          <label>DESCRIPTION <textarea name="description" rows="2"></textarea></label>
+
+        <div class="subpanel panel" data-sub-panel="groups">
+          <p class="dim">Items with a GROUPS value can only be checked out by members of those groups.
+            Members of <code>staff</code> can check out anything, and can check out for someone else.</p>
           <div class="row">
-            <label>CATEGORY <input name="category" list="cat-list"></label>
-            <label>HOME <select name="home_location"></select></label>
+            <label>GROUP <input id="grp-name" list="grp-list" placeholder="e.g. pilots" autocapitalize="none"></label>
+            <label>ANDREW ID <input id="grp-member" placeholder="andrew id" autocapitalize="none"></label>
+            <button type="button" id="btn-grp-add" class="small primary">ADD</button>
           </div>
-          <label>ALT CODE <input name="alt_code" placeholder="optional: manufacturer barcode etc."></label>
-          <label class="check"><input type="checkbox" name="retired"> RETIRED</label>
-          <div class="row photo-row">
-            <img id="item-thumb" alt="" hidden>
-            <label class="small button">TAKE / PICK PHOTO <input id="item-photo" type="file" accept="image/*" hidden></label>
-          </div>
-          <div class="row">
-            <button class="small primary">SAVE ITEM</button>
-            <button type="button" id="btn-item-new" class="small ghost">NEW</button>
-            <button type="button" id="btn-item-label" class="small">PRINT LABEL</button>
-          </div>
-          <p id="item-msg" class="dim"></p>
-          <datalist id="cat-list"></datalist>
-        </form>
+          <div id="grp-table"></div>
+          <datalist id="grp-list"></datalist>
+        </div>
 
         <div class="subpanel panel" data-sub-panel="labels">
-          <p>Open the label sheet for some or all items. QR codes contain only the serial (e.g. <code>AL-00000012</code>).</p>
+          <p>Open the label sheet for some or all items. Codes contain only the serial (e.g. <code>AL-12</code>).</p>
           <div class="row">
-            <input id="label-serials" placeholder="AL-00000001, 2, 3 (blank = all)">
+            <input id="label-serials" placeholder="1, 2, 3 (blank = all)">
             <select id="label-kind"><option value="qr">QR</option><option value="code128">BARCODE</option></select>
             <button id="btn-labels" class="small primary">OPEN</button>
           </div>

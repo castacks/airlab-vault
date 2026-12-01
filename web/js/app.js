@@ -1,5 +1,5 @@
-import { RemoteApi, DemoApi } from './api.js';
-import { Scanner, parseSerial, normalizeSerial, typedSerial, imageToDataUrl } from './scanner.js';
+import { RemoteApi, DemoApi, STAFF_GROUP } from './api.js';
+import { Scanner, parseSerial, normalizeSerial, nextSerial, typedSerial, imageToDataUrl } from './scanner.js';
 import { Outbox } from './queue.js';
 import { mountMascot } from './mascot.js';
 import { kv } from './store.js';
@@ -7,17 +7,24 @@ import { kv } from './store.js';
 // ------------------------------------------------------------------ settings / state
 
 const SETTINGS_KEY = 'airlab.kiosk.settings';
-const DEFAULTS = { apiUrl: '', token: '', kioskId: 'kiosk-1', location: '',
-                   requireIdForCheckin: false, sound: true };
+// apiUrl: blank = the AirLab server, 'demo' = local-only demo data. token: optional, from the Kiosks tab.
+const DEFAULTS = { apiUrl: '', token: '', deviceId: '', location: '', requireIdForCheckin: false, sound: true };
+const ITEM_FIELDS = ['name', 'description', 'category', 'home_location', 'alt_code', 'groups'];
 const FLOW_IDLE_MS = 60_000;
 const SLEEP_MS = 3 * 60_000;
 const RECEIPT_SECS = 10;
 const CATALOG_REFRESH_MS = 5 * 60_000;
 
 let settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') };
+if (!settings.deviceId) {
+  // Identifies this browser in the logs when it has no kiosk token.
+  settings.deviceId = `dev-${Math.random().toString(36).slice(2, 8)}`;
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+}
 let api = makeApi();
-let catalog = { items: [], locations: [] };
-let flow = null;        // { type, step, card, andrewId, person, cart: [serial] }
+let catalog = { items: [], locations: [], groups: {} };
+let flow = null;        // { type, step, card, andrewId, person, forId, note, cart: [serial] }
+let editing = null;     // serial open in the item page (admin edit), or null when adding
 let adminPin = null;    // set while SYS is unlocked
 let localOnlyUnlock = false;
 let pendingPhoto = null;
@@ -26,7 +33,7 @@ const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-function makeApi() { return settings.apiUrl ? new RemoteApi(settings) : new DemoApi(); }
+function makeApi() { return settings.apiUrl === 'demo' ? new DemoApi() : new RemoteApi(settings); }
 
 const outbox = new Outbox(() => api, renderStatus);
 const mascot = mountMascot($('#mascot'));
@@ -96,7 +103,17 @@ function locationLabel(id) {
 }
 
 function itemBySerial(serial) {
-  return catalog.items.find(i => String(i.serial).toUpperCase() === serial);
+  const s = normalizeSerial(serial) || serial;
+  return catalog.items.find(i => (normalizeSerial(i.serial) || i.serial) === s);
+}
+
+const memberOf = (group, id) => !!id && (catalog.groups?.[group] || []).includes(id);
+const isStaff = (id) => memberOf(STAFF_GROUP, id);
+
+/** Items with a `groups` value are limited to members of those groups; staff may take anything. */
+function mayTake(it, id) {
+  const groups = String(it?.groups || '').split(',').map(g => g.trim().toLowerCase()).filter(Boolean);
+  return !groups.length || isStaff(id) || groups.some(g => memberOf(g, id));
 }
 
 /** Resolve any scanned string to a catalog item (serial, serial URL, or alt code). */
@@ -129,7 +146,7 @@ async function loadCatalog() {
   if (cached) catalog = cached;
   try {
     const fresh = await api.catalog();
-    catalog = { items: fresh.items || [], locations: fresh.locations || [], at: Date.now() };
+    catalog = { items: fresh.items || [], locations: fresh.locations || [], groups: fresh.groups || {}, at: Date.now() };
     kv.set('catalog', catalog);
   } catch (err) {
     console.warn('catalog refresh failed', err);
@@ -175,7 +192,7 @@ function fillLocationSelects() {
 function startFlow(type) {
   sfx.click();
   const needId = type === 'OUT' || settings.requireIdForCheckin;
-  flow = { type, step: needId ? 'id' : 'items', card: '', andrewId: '', person: null, cart: [] };
+  flow = { type, step: needId ? 'id' : 'items', card: '', andrewId: '', person: null, forId: '', note: '', cart: [] };
   showView('flow');
   renderFlow();
   startCamera();
@@ -215,8 +232,11 @@ function renderFlow() {
     : f.type === 'OUT' ? '> SCAN ITEMS TO TAKE' : '> SCAN ITEMS TO RETURN';
   $('#btn-type').textContent = f.step === 'id' ? 'TYPE ANDREW ID' : 'TYPE CODE';
   $('#btn-skip-id').hidden = !(f.step === 'id' && f.type === 'IN');
-  const who = f.andrewId || f.person?.andrew_id;
+  const who = flowUser();
   $('#who').innerHTML = who ? `USER: <b>${esc(who)}</b>` : f.card ? 'USER: <b>CARD SCANNED</b>' : '';
+  $('#btn-for').hidden = !(f.type === 'OUT' && isStaff(who));
+  $('#btn-for').textContent = f.forId ? `FOR: ${f.forId}` : 'FOR SOMEONE ELSE';
+  $('#flow-extra').textContent = f.note ? `NOTE: ${f.note}` : '';
   $('#cart').innerHTML = f.cart.map(serial => {
     const it = itemBySerial(serial);
     return `<li>${thumbHtml(it)}
@@ -231,6 +251,7 @@ function renderFlow() {
 function cartWarning(it) {
   if (!it) return '<div class="sub warn">NOT IN CATALOG — WILL BE LOGGED</div>';
   if (it.status === 'retired') return '<div class="sub warn">RETIRED ITEM</div>';
+  if (flow.type === 'OUT' && !mayTake(it, flow.forId || flowUser())) return `<div class="sub warn">LIMITED TO ${esc(String(it.groups).toUpperCase())}</div>`;
   if (flow.type === 'OUT' && it.status === 'out') return `<div class="sub warn">LISTED AS OUT TO ${esc(it.holder || '?')}</div>`;
   if (flow.type === 'IN' && it.status !== 'out') return '<div class="sub warn">WAS NOT CHECKED OUT</div>';
   return '';
@@ -264,10 +285,20 @@ async function onScan(raw) {
   addToCart(hit.serial);
 }
 
+function flowUser() {
+  return flow?.andrewId || flow?.person?.andrew_id || '';
+}
+
 function addToCart(serial) {
   if (flow.cart.includes(serial)) { toast(`${serial} ALREADY IN LIST`); return; }
-  flow.cart.push(serial);
   const it = itemBySerial(serial);
+  const who = flow.forId || flowUser();
+  if (flow.type === 'OUT' && who && it && !mayTake(it, who)) {
+    sfx.bad(); mascot.set('error', 1500);
+    toast(`${serial} IS LIMITED TO ${String(it.groups).toUpperCase()}`, 'bad');
+    return;
+  }
+  flow.cart.push(serial);
   sfx.ok();
   toast(`+ ${it?.name || serial}`, it ? '' : 'warn');
   renderFlow();
@@ -292,8 +323,38 @@ async function identify(card) {
     flow.andrewId = id;
   }
   flow.step = 'items';
+  dropRestricted();
   renderFlow();
   startCamera();
+}
+
+/** Once we know who is checking out, remove items scanned earlier that they may not take. */
+function dropRestricted() {
+  if (flow.type !== 'OUT') return;
+  const who = flow.forId || flowUser();
+  const blocked = flow.cart.filter(s => itemBySerial(s) && !mayTake(itemBySerial(s), who));
+  if (!blocked.length) return;
+  flow.cart = flow.cart.filter(s => !blocked.includes(s));
+  sfx.bad();
+  toast(`REMOVED (GROUP ONLY): ${blocked.join(', ')}`, 'bad');
+}
+
+async function addNote() {
+  bumpActivity();
+  const r = await modal('NOTE', `<p class="dim">Saved with this checkout, e.g. "sharing with the drone team".</p>
+    <textarea name="note" rows="3" maxlength="500">${esc(flow.note)}</textarea>`,
+    [{ label: 'CANCEL', value: 'cancel' }, { label: 'SAVE', value: 'ok', primary: true }]);
+  if (r.action === 'ok') { flow.note = r.fields.note; renderFlow(); }
+}
+
+async function checkoutFor() {
+  bumpActivity();
+  const r = await modal('CHECK OUT FOR', `<p class="dim">The items will be listed under this person; you are recorded as who did it.</p>
+    <input name="andrew" placeholder="andrew id" autocapitalize="none" autocomplete="off" value="${esc(flow.forId)}">`,
+    [{ label: 'CLEAR', value: 'clear' }, { label: 'OK', value: 'ok', primary: true }]);
+  if (r.action === 'clear') flow.forId = '';
+  if (r.action === 'ok') flow.forId = r.fields.andrew.toLowerCase().replace(/@.*/, '');
+  renderFlow();
 }
 
 async function typeCode() {
@@ -302,10 +363,10 @@ async function typeCode() {
     const r = await modal('ANDREW ID', '<input name="andrew" placeholder="andrew id" autocapitalize="none" autocomplete="off">',
       [{ label: 'CANCEL', value: 'cancel' }, { label: 'OK', value: 'ok', primary: true }]);
     const id = (r.fields.andrew || '').toLowerCase().replace(/@.*/, '');
-    if (r.action === 'ok' && id) { flow.andrewId = id; flow.step = 'items'; renderFlow(); }
+    if (r.action === 'ok' && id) { flow.andrewId = id; flow.step = 'items'; dropRestricted(); renderFlow(); }
     return;
   }
-  const r = await modal('TYPE CODE', '<input name="code" placeholder="AL-00000012 or just 12" autocapitalize="characters" autocomplete="off">',
+  const r = await modal('TYPE CODE', '<input name="code" placeholder="12 or AL-12" inputmode="numeric" autocomplete="off">',
     [{ label: 'CANCEL', value: 'cancel' }, { label: 'ADD', value: 'ok', primary: true }]);
   if (r.action === 'ok' && r.fields.code) onScan(typedSerial(r.fields.code));
 }
@@ -330,11 +391,11 @@ async function confirmFlow() {
   $('#btn-confirm').textContent = 'TRANSMITTING…';
   scanner.stop();
   const txn = {
-    id: uuid(), type: f.type, location: settings.location, kiosk_id: settings.kioskId,
-    card: f.card, andrew_id: f.andrewId, items: f.cart, client_time: new Date().toISOString(),
+    id: uuid(), type: f.type, location: settings.location, card: f.card, andrew_id: f.andrewId,
+    for_andrew_id: f.forId, note: f.note, items: f.cart, client_time: new Date().toISOString(),
   };
   outbox.add(txn);
-  applyLocally(txn, f.andrewId || f.person?.andrew_id);
+  applyLocally(txn, flowUser());
   let res = null;
   try { res = await withTimeout(outbox.flush(txn.id), 10_000); } catch { /* stays queued */ }
   showReceipt(f, res);
@@ -346,7 +407,7 @@ function applyLocally(txn, who) {
     const it = itemBySerial(serial);
     if (!it || it.status === 'retired') continue;
     it.status = txn.type === 'OUT' ? 'out' : 'in';
-    it.holder = txn.type === 'OUT' ? (who || 'card') : '';
+    it.holder = txn.type === 'OUT' ? (txn.for_andrew_id || who || 'card') : '';
     it.location = txn.location;
     it.last_action = txn.type;
     it.last_by = who || '';
@@ -367,6 +428,8 @@ function showReceipt(f, res) {
     return `<li>${thumbHtml(it)}<div><div class="name">${esc(it?.name || s)}</div><div class="sub">${esc(s)}</div></div><span></span></li>`;
   }).join('');
   const lines = [];
+  if (f.forId) lines.push(`FOR ${f.forId.toUpperCase()}`);
+  if (f.note) lines.push(`NOTE: ${f.note}`);
   if (!res) lines.push('⚠ NO CONNECTION — SAVED ON THIS KIOSK, WILL SYNC AUTOMATICALLY.');
   else if (res.error) lines.push(`⚠ SERVER REJECTED: ${res.error}`);
   else lines.push(...(res.warnings || []));
@@ -413,6 +476,7 @@ async function showItem(serial) {
     <div id="item-photo-slot">${it.thumb ? `<img class="photo" src="${esc(it.thumb)}" alt="">` : ''}</div>
     <p>${statusTag(it)}<b>${esc(it.serial)}</b> · ${esc(it.category || '')}</p>
     <p>${esc(it.description || '')}</p>
+    ${it.groups ? `<p class="warn-text">LIMITED TO: ${esc(String(it.groups).toUpperCase())}</p>` : ''}
     <p class="dim">${it.status === 'out' ? `OUT TO ${esc(it.holder)} SINCE ${fmtTime(it.updated_at)}` : `AT ${esc(locationLabel(it.location))}`}
       · HOME ${esc(locationLabel(it.home_location))}</p>
     ${it.last_action ? `<p class="dim">LAST: ${it.last_action === 'OUT' ? 'CHECKED OUT' : 'CHECKED IN'} BY ${esc(it.last_by || '?')} · ${fmtTime(it.updated_at)}</p>` : ''}
@@ -427,7 +491,7 @@ async function showItem(serial) {
       : 'NO HISTORY';
   }).catch(() => { $('#item-history').textContent = 'HISTORY UNAVAILABLE OFFLINE'; });
   const r = await p;
-  if (r.action === 'edit') { showView('sys'); openSub('item'); loadItemIntoForm(serial); }
+  if (r.action === 'edit') openItem(serial);
 }
 
 async function renderLog() {
@@ -438,9 +502,11 @@ async function renderLog() {
   try {
     const rows = await api.log(60);
     $('#log-body').innerHTML = rows.map(m => {
-      const it = itemBySerial(String(m.serial).toUpperCase());
-      return `<tr><td>${fmtTime(m.timestamp)}</td><td>${esc(m.action)}</td><td>${esc(it?.name || m.serial)}</td>
-        <td>${esc(m.andrew_id || '—')}</td><td>${esc(locationLabel(m.kiosk_location))}</td></tr>`;
+      const it = itemBySerial(m.serial);
+      const who = (m.andrew_id || '—') + (m.for_andrew_id ? ` → ${m.for_andrew_id}` : '');
+      return `<tr><td>${fmtTime(m.timestamp)}</td><td>${esc(m.action)}</td>
+        <td>${esc(it?.name || m.serial)}${m.user_note ? `<div class="dim">“${esc(m.user_note)}”</div>` : ''}</td>
+        <td>${esc(who)}</td><td>${esc(locationLabel(m.kiosk_location))}</td></tr>`;
     }).join('') || '<tr><td colspan="5" class="dim">NO MOVEMENTS YET</td></tr>';
   } catch {
     $('#log-body').innerHTML = '<tr><td colspan="5" class="dim">LOG UNAVAILABLE OFFLINE</td></tr>';
@@ -468,7 +534,7 @@ async function unlock() {
   $('#pin').value = '';
   $('#sys-locked').hidden = true;
   $('#sys-open').hidden = false;
-  $$('.subtabs [data-sub="item"], .subtabs [data-sub="labels"]').forEach(b => { b.disabled = localOnlyUnlock; });
+  $$('.subtabs [data-sub="groups"], .subtabs [data-sub="labels"]').forEach(b => { b.disabled = localOnlyUnlock; });
   openSub('settings');
   fillSettingsForm();
   bumpActivity();
@@ -484,6 +550,24 @@ function lock() {
 function openSub(name) {
   $$('.subtabs [data-sub]').forEach(b => b.classList.toggle('active', b.dataset.sub === name));
   $$('[data-sub-panel]').forEach(p => p.classList.toggle('active', p.dataset.subPanel === name));
+  if (name === 'groups') renderGroups();
+}
+
+function renderGroups() {
+  const groups = catalog.groups || {};
+  $('#grp-list').innerHTML = [...new Set([STAFF_GROUP, ...Object.keys(groups)])].map(n => `<option value="${esc(n)}">`).join('');
+  $('#grp-table').innerHTML = Object.keys(groups).sort().map(name => `<div class="grp"><b>${esc(name.toUpperCase())}</b>
+    ${groups[name].map(id => `<span class="chip">${esc(id)}<button data-grp="${esc(name)}" data-id="${esc(id)}" aria-label="Remove">✕</button></span>`).join('')}
+    </div>`).join('') || '<p class="dim">NO GROUPS YET</p>';
+}
+
+async function setMember(group, andrewId, remove) {
+  if (!group || !andrewId) { toast('GROUP AND ANDREW ID NEEDED', 'warn'); return; }
+  try {
+    catalog.groups = await api.setGroupMember(adminPin, group, andrewId, remove);
+    kv.set('catalog', catalog);
+    renderGroups();
+  } catch (err) { toast(err.message, 'bad'); }
 }
 
 function fillSettingsForm() {
@@ -525,17 +609,41 @@ async function addLocation() {
   } catch (err) { toast(err.message, 'bad'); }
 }
 
-function loadItemIntoForm(serial) {
-  const it = itemBySerial(serial);
+/** Item page: anyone can add a new item; editing, retiring and deleting need the admin PIN. */
+function openItem(serial) {
+  const it = serial ? itemBySerial(serial) : null;
+  editing = it ? it.serial : null;
   const f = $('#form-item');
   f.reset();
   pendingPhoto = null;
+  fillLocationSelects();
   $('#item-thumb').hidden = true;
-  if (!it) { f.elements.serial.value = serial || ''; $('#item-msg').textContent = serial ? `${serial} IS NEW` : ''; return; }
-  for (const k of ['serial', 'name', 'description', 'category', 'home_location', 'alt_code']) f.elements[k].value = it[k] || '';
-  f.elements.retired.checked = it.status === 'retired';
-  if (it.thumb) { $('#item-thumb').src = it.thumb; $('#item-thumb').hidden = false; }
-  $('#item-msg').textContent = `EDITING ${it.serial}`;
+  $('#item-title').textContent = it ? `EDIT ${it.serial}` : 'ADD ITEM';
+  f.elements.serialNum.readOnly = !!it;
+  f.elements.serialNum.value = (it ? normalizeSerial(it.serial) : nextSerial(catalog.items)).slice(3);
+  if (it) {
+    for (const k of ITEM_FIELDS) f.elements[k].value = it[k] || '';
+    f.elements.retired.checked = it.status === 'retired';
+    if (it.thumb) { $('#item-thumb').src = it.thumb; $('#item-thumb').hidden = false; }
+  } else {
+    f.elements.home_location.value = settings.location;
+  }
+  $('#added-by-wrap').hidden = !!it;
+  $$('.admin-only').forEach(el => { el.hidden = !(it && adminPin); });
+  $('#item-msg').textContent = '';
+  updateSerialPreview();
+  showView('item');
+}
+
+function updateSerialPreview() {
+  const input = $('#form-item').elements.serialNum;
+  input.value = input.value.replace(/\D/g, '');
+  const serial = Number(input.value) >= 1 ? normalizeSerial(`AL${input.value}`) : null;
+  const taken = !editing && serial && itemBySerial(serial);
+  const el = $('#serial-preview');
+  el.textContent = !serial ? '✱ NUMBER NEEDED' : taken ? `${serial} ✱ IN USE: ${taken.name}` : `= ${serial}`;
+  el.classList.toggle('taken', !serial || !!taken);
+  $('#btn-item-save').disabled = !serial || !!taken;
 }
 
 async function pickItemPhoto(file) {
@@ -551,24 +659,74 @@ async function pickItemPhoto(file) {
 async function saveItem(e) {
   e.preventDefault();
   const f = e.target;
-  const item = Object.fromEntries(['serial', 'name', 'description', 'category', 'home_location', 'alt_code']
-    .map(k => [k, f.elements[k].value.trim()]));
-  if (item.serial) item.serial = typedSerial(item.serial);
-  if (item.serial && !normalizeSerial(item.serial)) { $('#item-msg').textContent = 'SERIAL MUST LOOK LIKE AL-00000012'; return; }
-  const existing = item.serial && itemBySerial(normalizeSerial(item.serial));
-  if (f.elements.retired.checked) item.status = 'retired';
-  else if (existing?.status === 'retired') item.status = 'in';
-  $('#item-msg').textContent = 'SAVING…';
+  const msg = $('#item-msg');
+  const item = Object.fromEntries(ITEM_FIELDS.map(k => [k, f.elements[k].value.trim()]));
+  item.serial = editing || normalizeSerial(`AL${f.elements.serialNum.value}`);
+  if (!editing && itemBySerial(item.serial)) { msg.textContent = `${item.serial} IS ALREADY IN USE`; return; }
+  item.groups = item.groups.toLowerCase();
+  const addedBy = f.elements.added_by.value.trim().toLowerCase().replace(/@.*/, '');
+  if (!editing && !adminPin && !addedBy) { msg.textContent = 'ENTER YOUR ANDREW ID'; f.elements.added_by.focus(); return; }
+  msg.textContent = 'SAVING…';
+  $('#btn-item-save').disabled = true;
   try {
-    const saved = await api.saveItem(adminPin, item, pendingPhoto?.photo, pendingPhoto?.thumb);
+    let saved;
+    if (editing) {
+      const was = itemBySerial(editing).status;
+      if (f.elements.retired.checked) item.status = 'retired';
+      else if (was === 'retired') item.status = 'in';
+      saved = await api.saveItem(adminPin, item, pendingPhoto?.photo, pendingPhoto?.thumb, false);
+    } else if (adminPin) {
+      saved = await api.saveItem(adminPin, { ...item, added_by: addedBy || 'admin' }, pendingPhoto?.photo, pendingPhoto?.thumb, true);
+    } else {
+      saved = await api.addItem({ ...item, added_by: addedBy }, pendingPhoto?.photo, pendingPhoto?.thumb);
+    }
     pendingPhoto = null;
-    await loadCatalog();
-    loadItemIntoForm(String(saved.serial).toUpperCase());
-    $('#item-msg').textContent = `SAVED ${saved.serial}`;
     sfx.ok();
+    await loadCatalog();
+    const serial = normalizeSerial(saved.serial);
+    const r = await modal(`SAVED ${serial}`, `<p>${esc(saved.name)}</p><p class="dim">Stick its label on it so it can be scanned.</p>`,
+      [{ label: 'PRINT LABEL', value: 'label' }, { label: editing ? 'DONE' : 'ADD ANOTHER', value: 'again' },
+       { label: 'INVENTORY', value: 'inv', primary: true }]);
+    if (r.action === 'label') { openLabels([serial], 'qr'); showView('inv'); }
+    else if (r.action === 'again' && !editing) openItem(null);
+    else showView('inv');
   } catch (err) {
-    $('#item-msg').textContent = `ERROR: ${err.message}`;
+    msg.textContent = `ERROR: ${err.message}`;
     sfx.bad();
+    updateSerialPreview();
+  }
+}
+
+async function deleteItem() {
+  const it = itemBySerial(editing);
+  if (!it || !adminPin) return;
+  const r = await modal(`DELETE ${it.serial}?`,
+    `<p>${esc(it.name)} will be removed from the inventory. A copy is kept in the Logs tab and the serial can be reused.</p>
+     <p class="dim">To keep the serial reserved instead, tick RETIRED and save.</p>`,
+    [{ label: 'CANCEL', value: 'no' }, { label: 'DELETE', value: 'yes', primary: true }]);
+  if (r.action !== 'yes') return;
+  try {
+    await api.deleteItem(adminPin, it.serial);
+    toast(`DELETED ${it.serial}`);
+    await loadCatalog();
+    showView('inv');
+  } catch (err) { toast(err.message, 'bad'); }
+}
+
+async function scanForItemPage() {
+  const code = await scanOnce();
+  if (!code) return;
+  const f = $('#form-item');
+  const hit = lookup(code);
+  if (hit?.item) {
+    if (adminPin) openItem(hit.serial);
+    else toast(`${hit.serial} IS ALREADY ${hit.item.name}`, 'warn');
+  } else if (hit && !editing) {
+    f.elements.serialNum.value = hit.serial.slice(3);
+    updateSerialPreview();
+  } else if (!hit) {
+    f.elements.alt_code.value = code;
+    toast('NOT AN AL- LABEL: SAVED AS ALT CODE');
   }
 }
 
@@ -611,8 +769,9 @@ setInterval(() => {
   if (flow && idle > FLOW_IDLE_MS) { toast('TIMED OUT'); goHome(); }
   if (adminPin || localOnlyUnlock) { if (idle > 5 * 60_000) lock(); }
   if (!flow && $('#view-home').classList.contains('active') && idle > SLEEP_MS) mascot.set('sleep');
+  const busy = $('#modal').open || ($('#view-item').classList.contains('active') && idle < 10 * FLOW_IDLE_MS);
   if (!flow && !$('#view-home').classList.contains('active') && !$('#view-receipt').classList.contains('active')
-      && !$('#modal').open && idle > 2 * FLOW_IDLE_MS) goHome();
+      && !busy && idle > 2 * FLOW_IDLE_MS) goHome();
 }, 5000);
 
 // ------------------------------------------------------------------ misc
@@ -671,19 +830,23 @@ $('#form-settings').addEventListener('submit', saveSettings);
 $('#btn-add-loc').addEventListener('click', addLocation);
 $('#btn-fullscreen').addEventListener('click', () => document.documentElement.requestFullscreen?.().catch(() => {}));
 $('#btn-sync').addEventListener('click', async () => { await outbox.flush(); await loadCatalog(); toast(outbox.size ? `${outbox.size} STILL QUEUED` : 'SYNCED'); });
+$('#btn-note').addEventListener('click', addNote);
+$('#btn-for').addEventListener('click', checkoutFor);
+$('#btn-add-item').addEventListener('click', () => openItem(null));
 $('#form-item').addEventListener('submit', saveItem);
+$('#form-item').elements.serialNum.addEventListener('input', updateSerialPreview);
 $('#item-photo').addEventListener('change', (e) => { pickItemPhoto(e.target.files[0]); e.target.value = ''; });
-$('#btn-item-new').addEventListener('click', () => loadItemIntoForm(''));
-$('#btn-item-scan').addEventListener('click', async () => {
-  const code = await scanOnce();
-  if (!code) return;
-  const hit = lookup(code);
-  if (hit) loadItemIntoForm(hit.serial);
-  else { loadItemIntoForm(''); $('#form-item').elements.alt_code.value = code; $('#item-msg').textContent = 'UNKNOWN CODE — SAVED AS ALT CODE ON A NEW ITEM'; }
-});
+$('#btn-item-scan').addEventListener('click', scanForItemPage);
+$('#btn-item-delete').addEventListener('click', deleteItem);
+$('#btn-item-back').addEventListener('click', () => showView('inv'));
 $('#btn-item-label').addEventListener('click', () => {
-  const s = normalizeSerial($('#form-item').elements.serial.value);
-  if (s) openLabels([s], 'qr'); else toast('SAVE THE ITEM FIRST', 'warn');
+  const s = editing || normalizeSerial(`AL${$('#form-item').elements.serialNum.value}`);
+  if (s) openLabels([s], 'qr');
+});
+$('#btn-grp-add').addEventListener('click', () => setMember($('#grp-name').value.trim().toLowerCase(), $('#grp-member').value.trim().toLowerCase(), false));
+$('#grp-table').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-grp]');
+  if (b) setMember(b.dataset.grp, b.dataset.id, true);
 });
 $('#btn-labels').addEventListener('click', () => {
   const serials = $('#label-serials').value.split(/[\s,]+/).map(s => normalizeSerial(typedSerial(s))).filter(Boolean);

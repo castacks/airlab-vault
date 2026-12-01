@@ -219,6 +219,18 @@ table.log { width: 100%; border-collapse: collapse; font-size: 15px; }
 .subpanel { display: none; }
 .subpanel.active { display: block; }
 .panel { max-width: 760px; }
+.serial-row { align-items: center; flex-wrap: nowrap; }
+.serial-row .prefix { font: 32px var(--font-big); color: var(--fg); }
+.serial-row input { flex: 0 1 140px; font: 28px var(--font-big); }
+.serial-preview { font: 28px var(--font-big); flex: 1; white-space: nowrap; }
+.serial-preview.taken { color: var(--bad); }
+button.danger { color: var(--bad); border-color: var(--bad); }
+.extras { flex-wrap: nowrap; }
+.extras button { flex: 1; }
+#flow-extra:empty { display: none; }
+.grp { border: 1px solid var(--fg-faint); padding: 8px 12px; margin-top: 10px; }
+.grp .chip { display: inline-flex; gap: 6px; align-items: center; border: 1px solid var(--fg-dim); padding: 2px 4px 2px 10px; margin: 4px; }
+.grp .chip button { min-height: 32px; padding: 0 8px; border: 0; }
 .photo-row img { width: 120px; height: 120px; object-fit: cover; border: 1px solid var(--fg); }
 
 /* ---- modal / toast ---- */
