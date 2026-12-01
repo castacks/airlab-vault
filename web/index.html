@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#041a0c">
+  <title>AirLab Vault</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=VT323&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/ui.css">
+</head>
+<body>
+<div class="crt">
+  <header class="topbar">
+    <div class="brand">AIRLAB VAULT <span class="dim">INV-OS v1</span></div>
+    <div class="status">
+      <span id="demo-badge" class="badge warn" hidden>DEMO MODE</span>
+      <span id="sync-badge" class="badge" hidden></span>
+      <span id="loc-label" class="loc">—</span>
+      <span id="clock" class="dim"></span>
+    </div>
+  </header>
+
+  <main>
+    <!-- HOME -->
+    <section id="view-home" class="view active">
+      <div class="home">
+        <div id="mascot" class="mascot"></div>
+        <div class="home-actions">
+          <p class="greet" id="greet">READY. TAKING SOMETHING OR BRINGING IT BACK?</p>
+          <button class="big" data-go="OUT">▶ CHECK OUT</button>
+          <button class="big" data-go="IN">◀ CHECK IN</button>
+          <p class="hint dim">Look up any item or who has it in the INV tab.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- FLOW (checkout / checkin) -->
+    <section id="view-flow" class="view">
+      <div class="steps">
+        <span data-step="id">1 · IDENTIFY</span>
+        <span data-step="items">2 · SCAN ITEMS</span>
+        <span data-step="done">3 · CONFIRM</span>
+      </div>
+      <h2 id="flow-title" class="flow-title"></h2>
+      <div class="flow">
+        <div class="scanbox">
+          <div class="viewport">
+            <video id="video" muted playsinline></video>
+            <div class="reticle"></div>
+            <div id="cam-off" class="cam-off">CAMERA OFF</div>
+          </div>
+          <div class="scan-tools">
+            <button id="btn-cam" class="small">CAMERA</button>
+            <label class="small button">PHOTO
+              <input id="file-scan" type="file" accept="image/*" hidden>
+            </label>
+            <button id="btn-type" class="small">TYPE CODE</button>
+          </div>
+          <p id="scan-prompt" class="prompt"></p>
+        </div>
+        <div class="side">
+          <div id="who" class="who"></div>
+          <ul id="cart" class="cart"></ul>
+          <div class="flow-actions">
+            <button id="btn-cancel" class="small ghost">CANCEL</button>
+            <button id="btn-skip-id" class="small ghost" hidden>SKIP ID</button>
+            <button id="btn-confirm" class="small primary" disabled>CONFIRM</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- RECEIPT -->
+    <section id="view-receipt" class="view">
+      <div class="receipt">
+        <div id="mascot-receipt" class="mascot small-mascot"></div>
+        <div>
+          <h2 id="receipt-title"></h2>
+          <ul id="receipt-list" class="cart"></ul>
+          <p id="receipt-warn" class="warn-text"></p>
+          <button id="btn-done" class="big">DONE</button>
+          <p class="dim">Returning to start in <span id="receipt-count">10</span>s…</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- INVENTORY -->
+    <section id="view-inv" class="view">
+      <div class="inv-head">
+        <input id="inv-search" type="search" placeholder="SEARCH NAME / SERIAL / HOLDER" autocomplete="off">
+        <select id="inv-filter">
+          <option value="">ALL</option><option value="in">IN</option><option value="out">OUT</option>
+          <option value="retired">RETIRED</option>
+        </select>
+      </div>
+      <ul id="inv-list" class="inv-list"></ul>
+    </section>
+
+    <!-- LOG -->
+    <section id="view-log" class="view">
+      <h2>RECENT MOVEMENTS</h2>
+      <div id="pending-list"></div>
+      <table class="log"><thead><tr><th>TIME</th><th>ACT</th><th>ITEM</th><th>WHO</th><th>WHERE</th></tr></thead>
+        <tbody id="log-body"></tbody></table>
+    </section>
+
+    <!-- SYS -->
+    <section id="view-sys" class="view">
+      <div id="sys-locked" class="pinpad-wrap">
+        <h2>SYS ACCESS</h2>
+        <p class="dim">Enter admin PIN</p>
+        <input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="12">
+        <button id="btn-unlock" class="small primary">UNLOCK</button>
+        <p id="pin-msg" class="warn-text"></p>
+      </div>
+      <div id="sys-open" hidden>
+        <div class="subtabs">
+          <button data-sub="settings" class="active">KIOSK</button>
+          <button data-sub="item">ITEM EDITOR</button>
+          <button data-sub="labels">LABELS</button>
+          <button id="btn-lock" class="ghost">LOCK</button>
+        </div>
+
+        <form id="form-settings" class="subpanel active panel" data-sub-panel="settings">
+          <label>LOCATION <select name="location"></select></label>
+          <label>ADD LOCATION <span class="row"><input id="new-loc" placeholder="e.g. NSH B-Level Cage"><button type="button" id="btn-add-loc" class="small">ADD</button></span></label>
+          <label>KIOSK ID <input name="kioskId"></label>
+          <label>API URL <input name="apiUrl" placeholder="blank = demo mode (local only)"></label>
+          <label>KIOSK TOKEN <input name="token"></label>
+          <label class="check"><input type="checkbox" name="requireIdForCheckin"> REQUIRE ID FOR CHECK IN</label>
+          <label class="check"><input type="checkbox" name="sound"> SOUND</label>
+          <div class="row">
+            <button class="small primary">SAVE</button>
+            <button type="button" id="btn-fullscreen" class="small">FULLSCREEN</button>
+            <button type="button" id="btn-sync" class="small">SYNC NOW</button>
+          </div>
+          <p id="settings-msg" class="dim"></p>
+        </form>
+
+        <form id="form-item" class="subpanel panel" data-sub-panel="item">
+          <div class="row"><label>SERIAL <input name="serial" placeholder="blank = next free"></label>
+            <button type="button" id="btn-item-scan" class="small">SCAN TO LOAD</button></div>
+          <label>NAME <input name="name" required></label>
+          <label>DESCRIPTION <textarea name="description" rows="2"></textarea></label>
+          <div class="row">
+            <label>CATEGORY <input name="category" list="cat-list"></label>
+            <label>HOME <select name="home_location"></select></label>
+          </div>
+          <label>ALT CODE <input name="alt_code" placeholder="optional: manufacturer barcode etc."></label>
+          <label class="check"><input type="checkbox" name="retired"> RETIRED</label>
+          <div class="row photo-row">
+            <img id="item-thumb" alt="" hidden>
+            <label class="small button">TAKE / PICK PHOTO <input id="item-photo" type="file" accept="image/*" hidden></label>
+          </div>
+          <div class="row">
+            <button class="small primary">SAVE ITEM</button>
+            <button type="button" id="btn-item-new" class="small ghost">NEW</button>
+            <button type="button" id="btn-item-label" class="small">PRINT LABEL</button>
+          </div>
+          <p id="item-msg" class="dim"></p>
+          <datalist id="cat-list"></datalist>
+        </form>
+
+        <div class="subpanel panel" data-sub-panel="labels">
+          <p>Open the label sheet for some or all items. QR codes contain only the serial (e.g. <code>AL-00000012</code>).</p>
+          <div class="row">
+            <input id="label-serials" placeholder="AL-00000001, 2, 3 (blank = all)">
+            <select id="label-kind"><option value="qr">QR</option><option value="code128">BARCODE</option></select>
+            <button id="btn-labels" class="small primary">OPEN</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabs">
+    <button data-view="home" class="active">HOME</button>
+    <button data-view="inv">INV</button>
+    <button data-view="log">LOG</button>
+    <button data-view="sys">SYS</button>
+  </nav>
+
+  <!-- modal -->
+  <dialog id="modal">
+    <form method="dialog">
+      <h3 id="modal-title"></h3>
+      <div id="modal-body"></div>
+      <div class="row end" id="modal-actions"></div>
+    </form>
+  </dialog>
+  <div id="toast" class="toast"></div>
+</div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

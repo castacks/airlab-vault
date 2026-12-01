@@ -1,0 +1,14 @@
+{
+  "name": "AirLab Vault",
+  "short_name": "Vault",
+  "description": "AirLab self-service inventory kiosk",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#031208",
+  "theme_color": "#041a0c",
+  "icons": [
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
