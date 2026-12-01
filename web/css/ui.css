@@ -303,6 +303,8 @@ button.danger { color: var(--bad); border-color: var(--bad); }
 
 
 /* ---- receipt ---- */
+.done-actions { flex-wrap: nowrap; }
+.done-actions button { flex: 1; font-size: 32px; }
 .receipt { display: grid; grid-template-columns: 1fr 2fr; gap: 24px; max-width: 1000px; margin: 0 auto; align-items: center; }
 .warn-text { color: var(--warn); white-space: pre-line; }
 

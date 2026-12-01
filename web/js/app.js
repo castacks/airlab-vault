@@ -536,6 +536,8 @@ function applyLocally(txn, who) {
 function showDone(summary, synced, user) {
   session = null;
   showView('done');
+  $('#btn-again').textContent = `ANOTHER AS ${user.toUpperCase()}`;
+  $('#btn-again').onclick = () => { clearInterval(showDone.timer); sfx.ok(); startSession(user); };
   const outs = summary.filter(r => r.change.startsWith('CHECK OUT')).length;
   const back = summary.length - outs;
   $('#done-title').textContent = [outs && `TOOK ${outs}`, back && `RETURNED/MOVED ${back}`].filter(Boolean).join(' · ')
