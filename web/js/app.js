@@ -1033,7 +1033,13 @@ $('#btn-sys-inv').addEventListener('click', () => showView('inv'));
 $$('.subtabs [data-sub]').forEach(b => b.addEventListener('click', () => openSub(b.dataset.sub)));
 $('#form-settings').addEventListener('submit', submitSettings);
 $('#btn-add-loc').addEventListener('click', addLocation);
-$('#btn-fullscreen').addEventListener('click', () => document.documentElement.requestFullscreen?.().catch(() => {}));
+$('#btn-fullscreen').addEventListener('click', () => {
+  const req = document.fullscreenElement ? document.exitFullscreen?.() : document.documentElement.requestFullscreen?.();
+  req?.catch(() => {});
+});
+document.addEventListener('fullscreenchange', () => {
+  $('#btn-fullscreen').textContent = document.fullscreenElement ? 'EXIT FULLSCREEN' : 'FULLSCREEN';
+});
 $('#btn-sync').addEventListener('click', async () => { await outbox.flush(); await loadCatalog(); toast(outbox.size ? `${outbox.size} STILL QUEUED` : 'SYNCED'); });
 $('#btn-grp-add').addEventListener('click', () => setMember($('#grp-name').value.trim().toLowerCase(), cleanId($('#grp-member').value), false));
 $('#grp-table').addEventListener('click', (e) => {

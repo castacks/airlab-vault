@@ -97,6 +97,8 @@ button.big {
 button.primary { background: var(--fg-faint); }
 button.ghost { border-style: dashed; border-color: var(--fg-dim); }
 button.small, .button.small { min-height: var(--tap); }
+/* file pickers are <label class="button">: undo the form-label look so they match real buttons */
+label.button { margin: 0; color: var(--fg); font-size: inherit; letter-spacing: .08em; }
 
 input, textarea, select {
   font: inherit; color: var(--fg); background: rgb(0 0 0 / .35); text-shadow: inherit;
