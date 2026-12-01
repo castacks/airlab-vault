@@ -2,38 +2,48 @@
 
 A static web app (tablet or phone) plus a Google Apps Script backend writing to one Google Sheet.
 Scan an item label (QR or barcode) and a CMU ID card (camera **or** a photo), then CHECK OUT / CHECK IN.
-No login on the kiosk. Adding items needs the admin PIN.
+No login needed. Anyone can add items (their Andrew ID is recorded). Editing, retiring or deleting
+items needs the admin PIN.
 
 ```
 web/           the app: plain ES modules, no build step (serve the folder as-is)
 apps-script/   backend (Code.gs + appsscript.json), pasted into or pushed to a Sheet-bound Apps Script
 ```
 
-## Try it now (demo mode)
-```
-cd web && python3 -m http.server 8799     # then open http://localhost:8799
-```
-With no API URL configured the app runs in **DEMO MODE**: data lives in that browser only.
-Demo admin PIN: `000000`. Camera access needs `https://` or `localhost`.
+## Using it
+Open **https://theairlab.org/airlab-vault/** (or scan the wall poster, `poster.html`).
+Any device works. Devices without a token from the `Kiosks` tab are logged as `unregistered:<device id>`.
+To require tokens, run `requireRegisteredDevices()` in the script editor; `allowAnyDevice()` undoes it.
+
+Local development: `cd web && python3 -m http.server 8799`. Set API URL to `demo` in SYS for offline demo
+data (demo PIN `000000`).
 
 ## Serial numbers / labels
-- Format **`AL-00000001`** (`AL-` + 8 digits). The prefix lets the kiosk tell our labels apart from
-  manufacturer barcodes on the same object. Anything without it is rejected
-  ("NOT AN INVENTORY CODE") unless it's registered as an item's **alt code**.
-- The QR holds only the serial. It's alphanumeric mode, so it fits the smallest QR (21×21) for small label printers.
-  URL labels also work (`https://theairlab.org/i/AL-00000001`): the kiosk pulls the serial out of the
-  URL, so the backend can move without relabelling.
-- Readers accept `AL-00000001`, `AL00000001` or `al1`. When typing by hand, a bare `12` also works.
-- Print from SYS → LABELS (or `labels.html?s=1,2,3&kind=qr|code128`), setting width and height for your label stock.
+- Format **`AL-<n>`** (`AL-1`, `AL-23`). The prefix tells our labels apart from manufacturer barcodes on the
+  same object. Anything else is rejected at checkout unless it's saved as an item's **alt code**.
+  Padded forms (`AL-0012`, `AL12`) are read as the same serial.
+- Codes hold only the serial, so the QR is the smallest size (21×21). URL labels
+  (`https://theairlab.org/i/AL-1`) also scan: the serial is taken from the URL.
+- **+ ADD ITEM** (INV tab) fills in the next free number; a number already in use is flagged and can't be saved.
+- **Delete** (admin) removes the item and frees its serial; a copy goes to `Logs`.
+  **Retired** keeps the item and its serial reserved.
+- Print from SYS → LABELS, or `labels.html?s=1,2,3&kind=qr|code128&w=1.25&h=0.75` (inches).
+
+## Groups
+Put group names in an item's `groups` column (comma-separated) to limit who can check it out, and list members
+in the `Groups` tab (or SYS → GROUPS). Members of `staff` can check out anything and check out *for* someone else;
+the log records both people. Any checkout can carry a free-text note.
 
 ## Google Sheet tables
 | Tab | What it is |
 |---|---|
-| `Items` | **Full inventory, one row per item, always current**: status (in/out/retired), current_holder, current_location, updated_at, last_action, last_by, photo, thumbnail |
-| `Movements` | **Append-only log, one row per item per checkout/check-in**: time, txn_id, kiosk, location, OUT/IN, serial, andrew_id, card hash, note |
+| `Items` | **Full inventory, one row per item, always current**: status (in/out/retired), current_holder, current_location, updated_at, last_action, last_by, groups, added_by, photo, thumbnail |
+| `Movements` | **Append-only log, one row per item per checkout/check-in**: time, txn_id, device, location, OUT/IN, serial, andrew_id, for_andrew_id, user_note, card hash |
 | `People` | salted card hash → Andrew ID (learned the first time a card is used) |
 | `Locations` | where kiosks and items can be |
-| `Kiosks` | kiosk_id + token. Each tablet needs a token from here |
+| `Groups` | group, andrew_id (one row per membership) |
+| `Kiosks` | kiosk_id + token for registered devices (optional while any device is allowed) |
+| `Logs` | admin audit trail: items created/edited/deleted (full copy), group changes. Not read by the app |
 
 `Movements` is the source of truth; `Items` is updated in the same locked operation.
 
@@ -44,11 +54,14 @@ Demo admin PIN: `000000`. Camera access needs `https://` or `localhost`.
 3. Run `setup` once and approve permissions. The execution log prints the **admin PIN**, so write it down.
    Kiosk tokens are in the `Kiosks` tab.
 4. Deploy → New deployment → Web app. Execute as **Me**, access **Anyone**. Copy the `/exec` URL.
-5. On each tablet: SYS → PIN `000000` (demo) → paste the API URL and that kiosk's token → SAVE.
-   Then unlock again with the real PIN and pick the location.
+5. Put the `/exec` URL in `DEFAULT_API_URL` (`web/js/api.js`). On a kiosk tablet, optionally enter its
+   token in SYS (admin PIN) and pick the location.
+
+Item photos go to the Drive folder "AirLab Inventory Photos"; only a ~160px thumbnail is stored in `Items.thumb`.
 
 To change the PIN, edit `setAdminPin()` in the script, run it, then revert the edit.
-After code changes: Deploy → Manage deployments → edit → new version (the URL stays the same).
+After code changes: paste the new `Code.gs`, run `setup` (adds new tabs/columns), then Deploy → Manage
+deployments → edit → new version (the URL stays the same).
 
 ## Tablet setup
 1. Open the hosted URL in Chrome → ⋮ → *Add to Home screen / Install app*. Allow the camera once.
