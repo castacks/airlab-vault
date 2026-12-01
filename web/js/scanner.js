@@ -27,14 +27,17 @@ export function getDetector() {
 }
 
 export class Scanner {
-  /** onCode(text, format) fires once per distinct code (repeats suppressed for `cooldownMs`). */
-  constructor(video, onCode, { cooldownMs = 2500 } = {}) {
+  /**
+   * onCode(text, format) fires when a code comes into view. A code held in front of the camera
+   * fires once; it fires again only after being out of view for `goneMs`.
+   */
+  constructor(video, onCode, { goneMs = 1500 } = {}) {
     this.video = video;
     this.onCode = onCode;
-    this.cooldownMs = cooldownMs;
+    this.goneMs = goneMs;
     this.stream = null;
     this.timer = null;
-    this.last = { text: '', at: 0 };
+    this.seen = new Map(); // code -> last time it was in view
   }
 
   get running() { return !!this.stream; }
@@ -82,8 +85,9 @@ export class Scanner {
 
   emit(code) {
     const now = Date.now();
-    if (code.rawValue === this.last.text && now - this.last.at < this.cooldownMs) return;
-    this.last = { text: code.rawValue, at: now };
+    const prev = this.seen.get(code.rawValue);
+    this.seen.set(code.rawValue, now);
+    if (prev && now - prev < this.goneMs) return;
     this.onCode(code.rawValue, code.format);
   }
 
