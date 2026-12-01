@@ -4,51 +4,51 @@
 // Moods: idle, scan, happy, error, sleep. Tricks: roll (barrel roll), flip, waggle, look.
 
 const ROTOR = (x) => `
-  <g transform="translate(${x} 30)">
-    <ellipse class="disc" rx="46" ry="5"/>
-    <g class="blade-wrap"><path class="blade fill" d="M-46 -1.5 Q-20 -3.5 -4 -2.5 L4 -2.5 Q20 -3.5 46 -1.5 L46 1.5 Q20 3 4 2.5 L-4 2.5 Q-20 3 -46 1.5 Z"/></g>
-    <ellipse class="fill" rx="7" ry="4"/>
+  <g transform="translate(${x} 34)">
+    <ellipse class="disc" rx="40" ry="4.5"/>
+    <g class="blade-wrap"><path class="blade fill" d="M-40 -1.5 Q-18 -3.2 -4 -2.4 L4 -2.4 Q18 -3.2 40 -1.5 L40 1.5 Q18 2.8 4 2.4 L-4 2.4 Q-18 2.8 -40 1.5 Z"/></g>
+    <ellipse class="fill" rx="6" ry="3.5"/>
     <rect class="fill" x="-3" y="2" width="6" height="12" rx="2"/>
   </g>`;
 
 export const MASCOT_SVG = `
 <svg class="rotor" viewBox="0 0 260 240" role="img" aria-label="Rotor, the AirLab mascot">
-  <ellipse class="shadow" cx="130" cy="228" rx="64" ry="7"/>
+  <ellipse class="shadow" cx="130" cy="226" rx="56" ry="6"/>
+  <g class="hover-group">
   <g class="body-group">
-    ${ROTOR(42)}${ROTOR(218)}
-    <!-- arms -->
-    <path class="stroke" d="M42 44 Q60 46 84 62 M218 44 Q200 46 176 62"/>
+    ${ROTOR(46)}${ROTOR(214)}
+    <!-- arms: straight out from the fuselage to the rotor masts -->
+    <path class="stroke" d="M46 48 H96 M214 48 H164"/>
 
     <!-- A-frame legs -->
     <g class="legs">
-      <path class="stroke" d="M114 104 L88 206 M146 104 L172 206 M102 160 H158"/>
-      <path class="stroke" d="M78 208 H98 M162 208 H182"/>
+      <path class="stroke" d="M120 96 L96 206 M140 96 L164 206 M106 160 H154"/>
+      <path class="stroke" d="M86 208 H106 M154 208 H174"/>
     </g>
 
-    <!-- body -->
-    <rect class="shell" x="76" y="48" width="108" height="62" rx="28"/>
-    <circle class="rivet" cx="90" cy="64" r="2"/><circle class="rivet" cx="170" cy="64" r="2"/>
-    <circle class="rivet" cx="90" cy="94" r="2"/><circle class="rivet" cx="170" cy="94" r="2"/>
-    <path class="antenna stroke-thin" d="M150 48 L160 26"/><circle class="fill antenna-tip" cx="161" cy="23" r="4"/>
+    <!-- fuselage -->
+    <rect class="shell" x="92" y="40" width="76" height="46" rx="20"/>
+    <circle class="rivet" cx="103" cy="52" r="1.8"/><circle class="rivet" cx="157" cy="52" r="1.8"/>
+    <path class="antenna stroke-thin" d="M156 40 L163 24"/><circle class="fill antenna-tip" cx="164" cy="21" r="3.5"/>
 
     <!-- camera-lens eye -->
     <g class="eye">
-      <circle class="lens-ring" cx="130" cy="78" r="22"/>
-      <g class="iris"><circle class="fill" cx="130" cy="79" r="11"/><circle class="glint" cx="134" cy="75" r="3.5"/><circle class="glint" cx="126" cy="83" r="1.5"/></g>
+      <circle class="lens-ring" cx="130" cy="63" r="14"/>
+      <g class="iris"><circle class="fill" cx="130" cy="64" r="7"/><circle class="glint" cx="133" cy="61" r="2.4"/></g>
     </g>
-    <path class="eye-happy stroke" d="M114 82 Q130 62 146 82"/>
-    <path class="eye-closed stroke" d="M114 78 Q130 88 146 78"/>
-    <path class="brow stroke-thin" d="M110 52 L148 60"/>
-    <path class="mouth stroke-thin" d="M122 103 Q130 108 138 103"/>
+    <path class="eye-happy stroke" d="M119 67 Q130 52 141 67"/>
+    <path class="eye-closed stroke" d="M119 63 Q130 71 141 63"/>
+    <path class="brow stroke-thin" d="M114 44 L144 50"/>
 
     <!-- scarf -->
-    <path class="fill" d="M100 108 Q130 120 160 108 L160 118 Q130 130 100 118 Z"/>
-    <text x="130" y="120" class="scarf-text">AIRLAB</text>
-    <g class="scarf-tail"><path class="fill" d="M146 120 l14 22 l-9 4 l-12 -22 z"/><path class="fill" d="M153 123 l18 14 l-6 6 l-16 -14 z"/></g>
+    <path class="fill" d="M108 86 Q130 96 152 86 L152 95 Q130 105 108 95 Z"/>
+    <text x="130" y="97" class="scarf-text">AIRLAB</text>
+    <g class="scarf-tail"><path class="fill" d="M140 97 l12 20 l-8 4 l-10 -20 z"/><path class="fill" d="M146 100 l16 12 l-5 6 l-14 -12 z"/></g>
 
-    <path class="beam" d="M118 96 L80 240 H180 L142 96 Z"/>
-    <g class="zzz"><text x="190" y="90">z</text><text x="204" y="74">z</text><text x="220" y="56">Z</text></g>
-    <g class="steam"><path class="stroke-thin" d="M118 44 q-6 -8 0 -14 q6 -6 0 -14"/><path class="stroke-thin" d="M142 44 q6 -8 0 -14 q-6 -6 0 -14"/></g>
+    <path class="beam" d="M122 76 L84 240 H176 L138 76 Z"/>
+    <g class="zzz"><text x="180" y="76">z</text><text x="194" y="60">z</text><text x="210" y="44">Z</text></g>
+    <g class="steam"><path class="stroke-thin" d="M120 36 q-5 -7 0 -12 q5 -5 0 -12"/><path class="stroke-thin" d="M140 36 q5 -7 0 -12 q-5 -5 0 -12"/></g>
+  </g>
   </g>
 </svg>`;
 
@@ -65,7 +65,7 @@ export function mountMascot(el, { idleTricks = true } = {}) {
     setTimeout(() => svg.classList.remove('trick', name), ms);
   }
 
-  svg.addEventListener('click', () => trick('roll', 1000));
+  svg.addEventListener('click', () => trick('roll', 1250));
   if (idleTricks) {
     trickTimer = setInterval(() => {
       if ((svg.dataset.mood || 'idle') === 'idle' && Math.random() < 0.5 && document.visibilityState === 'visible') {

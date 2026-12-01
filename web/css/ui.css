@@ -223,10 +223,11 @@ button.danger { color: var(--bad); border-color: var(--bad); }
 .rotor .shadow { fill: rgb(var(--ph) / .18); transform-box: fill-box; transform-origin: center; animation: shadow 2.6s ease-in-out infinite; }
 .rotor .scarf-text { fill: var(--bg); font: 700 7.5px var(--font); text-anchor: middle; letter-spacing: .08em; text-shadow: none; }
 .rotor .zzz text { fill: currentColor; font: 22px var(--font-big); }
-.rotor .beam { fill: rgb(var(--ph) / .16); opacity: 0; transform-origin: 130px 96px; }
+.rotor .beam { fill: rgb(var(--ph) / .16); opacity: 0; transform-origin: 130px 76px; }
 .rotor .eye-happy, .rotor .eye-closed, .rotor .brow, .rotor .zzz, .rotor .steam { display: none; }
 
-.rotor .body-group { transform-origin: 130px 110px; animation: hover 2.6s ease-in-out infinite; }
+.rotor .hover-group { animation: hover 2.6s ease-in-out infinite; }
+.rotor .body-group { transform-origin: 130px 100px; will-change: transform; }
 .rotor .blade-wrap .blade { transform-box: fill-box; transform-origin: center; animation: blade .14s linear infinite; }
 .rotor .blade-wrap:nth-of-type(1) .blade { animation-delay: -.05s; }
 .rotor .scarf-tail { transform-box: fill-box; transform-origin: top left; animation: flap .5s ease-in-out infinite alternate; }
@@ -242,21 +243,20 @@ button.danger { color: var(--bad); border-color: var(--bad); }
 .rotor[data-mood="error"] { color: var(--warn); }
 .rotor[data-mood="error"] .brow, .rotor[data-mood="error"] .steam { display: block; }
 .rotor[data-mood="error"] .iris { transform: scale(.7); }
-.rotor[data-mood="error"] .mouth { transform: scaleY(-1); transform-box: fill-box; transform-origin: center; }
 .rotor[data-mood="error"] .body-group { animation: wobble .45s ease-in-out 3; }
 .rotor[data-mood="error"] .steam { animation: steam 1s ease-out infinite; }
 .rotor[data-mood="sleep"] .eye { display: none; }
 .rotor[data-mood="sleep"] .eye-closed, .rotor[data-mood="sleep"] .zzz { display: block; }
 .rotor[data-mood="sleep"] .blade-wrap .blade, .rotor[data-mood="sleep"] .scarf-tail, .rotor[data-mood="sleep"] .antenna-tip { animation: none; }
 .rotor[data-mood="sleep"] .disc { opacity: 0; }
-.rotor[data-mood="sleep"] .body-group { animation: none; transform: translateY(14px); }
+.rotor[data-mood="sleep"] .hover-group { animation: none; transform: translateY(16px); }
 .rotor[data-mood="sleep"] .shadow { animation: none; transform: scale(1.1); }
 .rotor[data-mood="sleep"] .zzz text { animation: zzz 2.4s ease-in-out infinite; }
 .rotor[data-mood="sleep"] .zzz text:nth-child(2) { animation-delay: .4s; }
 .rotor[data-mood="sleep"] .zzz text:nth-child(3) { animation-delay: .8s; }
 
 /* tricks (class added for a moment by mascot.js) */
-.rotor.roll .body-group { animation: roll 1s cubic-bezier(.45,.05,.4,1) 1; }
+.rotor.roll .body-group { animation: roll 1.2s cubic-bezier(.37,0,.63,1) 1; }
 .rotor.roll .blade-wrap .blade { animation-duration: .06s; }
 .rotor.flip .body-group { animation: flip 1.1s ease-in-out 1; }
 .rotor.waggle .body-group { animation: waggle .35s ease-in-out 4 alternate; }
@@ -270,7 +270,7 @@ button.danger { color: var(--bad); border-color: var(--bad); }
 @keyframes beacon { 50% { opacity: .25 } }
 @keyframes look { 0%, 100% { transform: translateX(0) } 30% { transform: translateX(-7px) } 70% { transform: translateX(7px) } }
 @keyframes sweep { from { transform: rotate(-14deg) } to { transform: rotate(14deg) } }
-@keyframes roll { 0% { transform: translateY(0) rotate(0) } 40% { transform: translateY(-34px) rotate(200deg) } 100% { transform: translateY(0) rotate(360deg) } }
+@keyframes roll { 0% { transform: translateY(0) rotate(0deg) } 20% { transform: translateY(-14px) rotate(20deg) } 50% { transform: translateY(-30px) rotate(180deg) } 80% { transform: translateY(-14px) rotate(340deg) } 100% { transform: translateY(0) rotate(360deg) } }
 @keyframes flip { 0% { transform: translateY(0) scaleY(1) } 30% { transform: translateY(-30px) scaleY(1) } 55% { transform: translateY(-36px) scaleY(-1) } 80% { transform: translateY(-10px) scaleY(1) } 100% { transform: translateY(0) } }
 @keyframes waggle { from { transform: rotate(-10deg) } to { transform: rotate(10deg) } }
 @keyframes wobble { 25% { transform: rotate(-9deg) } 75% { transform: rotate(9deg) } }
