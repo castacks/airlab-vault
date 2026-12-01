@@ -11,7 +11,8 @@ apps-script/   backend (Code.gs + appsscript.json), pasted into or pushed to a S
 ```
 
 ## Using it
-1. **Start:** scan your CMU ID or type your Andrew ID. You can scan items first; they wait for your ID.
+1. **Start:** type your Andrew ID. (The QR on a CMU ID card is the same on every card, so cards aren't scanned.)
+   You can scan items first; they wait for your ID.
 2. **Your list:** everything you have checked out, plus whatever you scan. Each row has a button per
    place: **WITH ME** or a vault (**RIC**, **SQUIRREL HILL**). Scanning an item toggles it between you and this
    kiosk's vault. **ADD FROM LIST** browses everything. An unregistered `AL-` label offers to register it.
