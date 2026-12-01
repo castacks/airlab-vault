@@ -6,8 +6,8 @@
  * Devices listed in the `Kiosks` tab send their token. Other devices are accepted as
  * "unregistered" while the ALLOW_ANY_DEVICE script property isn't "false".
  * Anyone may add new items (attributed to their Andrew ID); editing or removing existing items
- * needs the admin PIN (hash in Script Properties). Run `setup()` once from the
- * editor, and again after updating this file (it adds any new tabs/columns).
+ * needs the admin PIN (hash in Script Properties). Run `setup()` once from the editor; after that,
+ * new tabs/columns are added automatically on the first request when SCHEMA_VERSION changes.
  *
  * Requests: GET  ?action=catalog&token=…
  *           POST body = JSON text (Content-Type text/plain, avoids CORS preflight)
@@ -32,6 +32,8 @@ const SHEETS = {
 const SERIAL_PREFIX = 'AL-';
 // Members of this group may check out on behalf of someone else and ignore item group limits.
 const STAFF_GROUP = 'staff';
+// Bump when SHEETS changes so deployed copies add the new tabs/columns on their next request.
+const SCHEMA_VERSION = '2';
 
 // ---------------------------------------------------------------- entry points
 
@@ -51,6 +53,7 @@ function doPost(e) {
 
 function handle_(req) {
   try {
+    ensureSchema_();
     const kiosk = auth_(req);
     const fn = ACTIONS[req.action];
     if (!fn) return json_({ ok: false, error: 'unknown_action' });
@@ -502,11 +505,26 @@ function json_(obj) {
 
 // ---------------------------------------------------------------- setup (run from editor)
 
-/** Creates missing tabs and appends missing columns; sets salt, PIN and first kiosks. Safe to re-run. */
-function setup() {
+/** Runs migrate_() once per SCHEMA_VERSION. */
+function ensureSchema_() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('SCHEMA_VERSION') === SCHEMA_VERSION) return;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    if (props.getProperty('SCHEMA_VERSION') !== SCHEMA_VERSION) {
+      migrate_();
+      props.setProperty('SCHEMA_VERSION', SCHEMA_VERSION);
+    }
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Creates missing tabs and appends missing columns. Never removes or reorders anything. */
+function migrate_() {
   const ss = ss_();
   const props = PropertiesService.getScriptProperties();
-  if (!props.getProperty('SHEET_ID')) props.setProperty('SHEET_ID', ss.getId());
   Object.keys(SHEETS).forEach(name => {
     let sh = ss.getSheetByName(name);
     if (!sh) sh = ss.insertSheet(name);
@@ -520,6 +538,16 @@ function setup() {
     sh.setFrozenRows(1);
     sh.getRange(1, 1, 1, sh.getLastColumn()).setFontWeight('bold');
   });
+  if (!props.getProperty('ALLOW_ANY_DEVICE')) props.setProperty('ALLOW_ANY_DEVICE', 'true');
+}
+
+/** First-time setup: tabs and columns, salt, PIN and first kiosks. Safe to re-run. */
+function setup() {
+  const ss = ss_();
+  const props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('SHEET_ID')) props.setProperty('SHEET_ID', ss.getId());
+  migrate_();
+  props.setProperty('SCHEMA_VERSION', SCHEMA_VERSION);
   if (!props.getProperty('SALT')) props.setProperty('SALT', Utilities.getUuid());
   if (sheet_('Locations').getLastRow() < 2) addLocation_('AirLab Main');
   if (sheet_('Kiosks').getLastRow() < 2) {
@@ -527,7 +555,6 @@ function setup() {
       kiosk_id: k, token: Utilities.getUuid().slice(0, 8), default_location: rows_('Locations')[0].location_id,
     }));
   }
-  if (!props.getProperty('ALLOW_ANY_DEVICE')) props.setProperty('ALLOW_ANY_DEVICE', 'true');
   if (!props.getProperty('ADMIN_PIN_HASH')) {
     const pin = String(Math.floor(100000 + Math.random() * 900000));
     props.setProperty('ADMIN_PIN_HASH', sha256_(props.getProperty('SALT') + ':pin:' + pin));
