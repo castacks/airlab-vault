@@ -41,6 +41,7 @@ export class RemoteApi {
   }
 
   whois(card) { return this.call('whois', { card }).then(d => d.person); }
+  registerCard(card, andrew_id) { return this.call('registerCard', { card, andrew_id }); }
   txn(txn) { return this.call('txn', { txn }); }
   log(limit = 50, serial) { return this.call('log', { limit, serial }).then(d => d.movements); }
   photo(serial) { return this.call('photo', { serial }).then(d => d.dataUrl); }
@@ -63,7 +64,7 @@ export function isPermanent(err) {
   return err instanceof ApiError && !/lock|timeout|service/i.test(err.message);
 }
 
-const DEMO_KEY = 'airlab.demo.db.v3';
+const DEMO_KEY = 'airlab.demo.db.v4';
 const DEMO_PIN = '000000';
 
 /** Mirrors the Apps Script behaviour closely enough to develop and test the UI offline. */
@@ -88,6 +89,12 @@ export class DemoApi {
 
   async whois(card) {
     return this.db.people[card] || null;
+  }
+
+  async registerCard(card, andrew_id) {
+    this.db.people[card] = { andrew_id };
+    this.save();
+    return { ok: true };
   }
 
   async txn(t) {
@@ -194,7 +201,7 @@ function load(key) {
 }
 
 function seed() {
-  const loc = 'airlab-main';
+  const loc = 'airlab-sqh';
   const mk = (n, name, category, description, groups = '') => ({
     serial: `AL-${n}`, name, category, description, groups,
     home_location: loc, alt_code: '', status: 'in', holder: '', location: loc, thumb: '', hasPhoto: false,
@@ -208,8 +215,8 @@ function seed() {
       mk(5, 'Holybro Pixhawk 6X', 'Avionics', 'Flight controller, boxed, with GPS puck.', 'pilots'),
     ],
     locations: [
-      { location_id: loc, label: 'AirLab Main' },
-      { location_id: 'flight-cage', label: 'Flight Cage' },
+      { location_id: 'ric', label: 'RIC' },
+      { location_id: loc, label: 'AirLab Squirrel Hill' },
     ],
     groups: [{ group: 'pilots', andrew_id: 'pilot1' }, { group: STAFF_GROUP, andrew_id: 'boss' }],
     people: {},

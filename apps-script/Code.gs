@@ -67,6 +67,12 @@ const ACTIONS = {
     serverTime: new Date().toISOString(),
   }),
   whois: (req) => ({ person: whois_(req.card) }),
+  registerCard: (req) => {
+    const id = cleanId_(req.andrew_id);
+    if (!req.card || !id) throw new Error('card_and_andrew_id_required');
+    registerCard_(req.card, id);
+    return { person: { andrew_id: id } };
+  },
   txn: (req, kiosk) => txn_(req.txn, kiosk),
   log: (req) => ({ movements: recent_(Number(req.limit) || 50, req.serial) }),
   photo: (req) => ({ dataUrl: photo_(req.serial) }),
