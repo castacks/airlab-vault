@@ -1,10 +1,13 @@
 // "Rotor": AirLab's kiosk mascot, an original cartoon take on the drone that forms the "A" in the
 // AirLab logo: a rounded body with a camera-lens eye, two rotor arms and A-frame landing legs,
 // wearing an AirLab scarf. Drawn with currentColor so it tints with the theme.
-// Moods: idle, scan, happy, error, sleep. Tricks: roll (barrel roll), flip, waggle, look.
+// Moods: idle, scan, happy, error, sleep. Tricks: flip, dart-r, dart-l, hop, look.
+// Motion is choreographed as a planar two-rotor craft: the only forces are each rotor's thrust (along the
+// body's up axis) and gravity, so it tilts before it translates and spins up/brakes every rotation.
+// Each rotor's disc brightness shows its thrust (see the trick keyframes in ui.css).
 
-const ROTOR = (x) => `
-  <g transform="translate(${x} 34)">
+const ROTOR = (x, side) => `
+  <g class="rotor-${side}" transform="translate(${x} 34)">
     <ellipse class="disc" rx="40" ry="4.5"/>
     <g class="blade-wrap"><path class="blade fill" d="M-40 -1.5 Q-18 -3.2 -4 -2.4 L4 -2.4 Q18 -3.2 40 -1.5 L40 1.5 Q18 2.8 4 2.4 L-4 2.4 Q-18 2.8 -40 1.5 Z"/></g>
     <ellipse class="fill" rx="6" ry="3.5"/>
@@ -16,7 +19,7 @@ export const MASCOT_SVG = `
   <ellipse class="shadow" cx="130" cy="226" rx="56" ry="6"/>
   <g class="hover-group">
   <g class="body-group">
-    ${ROTOR(46)}${ROTOR(214)}
+    ${ROTOR(46, 'l')}${ROTOR(214, 'r')}
     <!-- arms: straight out from the fuselage to the rotor masts -->
     <path class="stroke" d="M46 48 H96 M214 48 H164"/>
 
@@ -52,24 +55,26 @@ export const MASCOT_SVG = `
   </g>
 </svg>`;
 
-const TRICKS = ['waggle', 'look', 'look', 'flip'];
+// Idle tricks and how long each runs (ms); keep in sync with the keyframe durations in ui.css.
+const TRICKS = { 'dart-r': 2600, 'dart-l': 2600, hop: 3200, look: 1600, flip: 1500 };
+const IDLE_PICKS = ['dart-r', 'dart-l', 'hop', 'look', 'look', 'dart-r', 'flip'];
 
 export function mountMascot(el, { idleTricks = true } = {}) {
   el.innerHTML = MASCOT_SVG;
   const svg = el.querySelector('svg');
   let moodTimer, trickTimer;
 
-  function trick(name, ms = 1200) {
+  function trick(name, ms = TRICKS[name] || 1500) {
     if (svg.classList.contains('trick')) return;
     svg.classList.add('trick', name);
     setTimeout(() => svg.classList.remove('trick', name), ms);
   }
 
-  svg.addEventListener('click', () => trick('roll', 1250));
+  svg.addEventListener('click', () => trick('flip'));
   if (idleTricks) {
     trickTimer = setInterval(() => {
       if ((svg.dataset.mood || 'idle') === 'idle' && Math.random() < 0.5 && document.visibilityState === 'visible') {
-        trick(TRICKS[Math.floor(Math.random() * TRICKS.length)], 1600);
+        trick(IDLE_PICKS[Math.floor(Math.random() * IDLE_PICKS.length)]);
       }
     }, 9000);
   }
@@ -80,7 +85,8 @@ export function mountMascot(el, { idleTricks = true } = {}) {
     set(mood, holdMs) {
       svg.dataset.mood = mood;
       clearTimeout(moodTimer);
-      if (mood === 'happy') trick('flip', 1100);
+      if (mood === 'happy') trick('flip');
+      if (mood === 'error') trick('sputter', 1800);
       if (holdMs) moodTimer = setTimeout(() => { svg.dataset.mood = 'idle'; }, holdMs);
     },
     destroy() { clearInterval(trickTimer); },

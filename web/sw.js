@@ -1,8 +1,8 @@
 // Offline shell: network first (so updates show up on the next load), cache when offline.
 // API calls (script.google.com) are never cached here; the app's outbox handles them.
-const CACHE = 'vault-v3';
+const CACHE = 'vault-v4';
 const SHELL = ['./', 'index.html', 'labels.html', 'poster.html', 'css/ui.css', 'js/app.js', 'js/api.js', 'js/scanner.js',
-               'js/queue.js', 'js/mascot.js', 'js/store.js', 'manifest.webmanifest', 'icons/icon.svg'];
+               'js/queue.js', 'js/mascot.js', 'js/store.js', 'js/game.js', 'manifest.webmanifest', 'icons/icon.svg'];
 const CDN = /^https:\/\/(cdn\.jsdelivr\.net|fonts\.googleapis\.com|fonts\.gstatic\.com)\//;
 
 self.addEventListener('install', (e) => {

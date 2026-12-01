@@ -3,6 +3,7 @@ import { Scanner, parseSerial, normalizeSerial, nextSerial, typedSerial, imageTo
 import { Outbox } from './queue.js';
 import { mountMascot } from './mascot.js';
 import { kv } from './store.js';
+import { startGame } from './game.js';
 
 // ------------------------------------------------------------------ settings / state
 
@@ -1044,6 +1045,21 @@ $('#btn-labels').addEventListener('click', () => {
   openLabels(serials, $('#label-kind').value);
 });
 mascot.el.addEventListener('click', sfx.whee);
+
+// Seven quick taps on the mascot open the hidden drone game.
+let mascotTaps = [];
+mascot.el.addEventListener('click', () => {
+  const now = Date.now();
+  mascotTaps = [...mascotTaps.filter(t => now - t < 3000), now];
+  if (mascotTaps.length < 7 || $('.game')) return;
+  mascotTaps = [];
+  scanner.stop();
+  startGame({
+    items: catalog.items,
+    beep: (f, ms, type) => beep(f, ms, type),
+    onExit: () => { bumpActivity(); if (['home', 'session'].includes(currentView())) startCamera(); },
+  });
+});
 
 // Kiosk mode hides the tab bar; hold the title for 1.5 s to reach SYS.
 let pressTimer;

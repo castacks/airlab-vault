@@ -195,6 +195,16 @@ body.kiosk .crt { grid-template-rows: auto 1fr; }
 .pick-list li.picked { background: var(--fg-faint); }
 .pick-mark { font: 32px var(--font-big); padding: 0 8px; }
 
+/* ---- hidden drone game ---- */
+.game { position: absolute; inset: 0; z-index: 80; background: radial-gradient(ellipse at center, var(--bg-2), var(--bg) 75%); touch-action: none; }
+.game canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.game-hud { position: absolute; top: 10px; left: 16px; right: 16px; display: flex; gap: 18px; align-items: center; font: 32px var(--font-big); pointer-events: none; }
+.game-hud .game-best { color: var(--fg-dim); }
+.game-exit { margin-left: auto; pointer-events: auto; }
+.game-msg { position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); font: 40px/1.1 var(--font-big); text-align: center; }
+.game-msg small { font-size: 24px; color: var(--fg-dim); }
+.game-hint { position: absolute; left: 0; right: 0; bottom: 18px; display: flex; justify-content: space-between; padding: 0 22px; color: var(--fg-dim); font-size: 14px; letter-spacing: .1em; pointer-events: none; }
+
 /* ---- idle countdown ---- */
 .idle { position: absolute; inset: 0; z-index: 70; display: grid; place-items: center; background: rgb(0 0 0 / .78); }
 .idle-box { border: 3px solid var(--warn); color: var(--warn); background: var(--bg); padding: 26px 30px; text-align: center; width: min(520px, 90vw); box-shadow: 0 0 30px rgb(255 210 63 / .3); }
@@ -224,14 +234,14 @@ button.danger { color: var(--bad); border-color: var(--bad); }
 .rotor .rivet, .rotor .glint { fill: var(--bg); }
 .rotor .lens-ring { fill: var(--bg); stroke: currentColor; stroke-width: 5; }
 .rotor .disc { fill: rgb(var(--ph) / .10); stroke: rgb(var(--ph) / .35); stroke-width: 1.5; stroke-dasharray: 5 4; }
-.rotor .shadow { fill: rgb(var(--ph) / .18); transform-box: fill-box; transform-origin: center; animation: shadow 2.6s ease-in-out infinite; }
+.rotor .shadow { fill: rgb(var(--ph) / .18); transform-box: fill-box; transform-origin: center; animation: shadow 6s ease-in-out infinite; }
 .rotor .scarf-text { fill: var(--bg); font: 700 7.5px var(--font); text-anchor: middle; letter-spacing: .08em; text-shadow: none; }
 .rotor .zzz text { fill: currentColor; font: 22px var(--font-big); }
 .rotor .beam { fill: rgb(var(--ph) / .16); opacity: 0; transform-origin: 130px 76px; }
 .rotor .eye-happy, .rotor .eye-closed, .rotor .brow, .rotor .zzz, .rotor .steam { display: none; }
 
-.rotor .hover-group { animation: hover 2.6s ease-in-out infinite; }
-.rotor .body-group { transform-origin: 130px 100px; will-change: transform; }
+.rotor .hover-group { transform-origin: 130px 80px; animation: hover 6s ease-in-out infinite; }
+.rotor .body-group { transform-origin: 130px 80px; will-change: transform; }
 .rotor .blade-wrap .blade { transform-box: fill-box; transform-origin: center; animation: blade .14s linear infinite; }
 .rotor .blade-wrap:nth-of-type(1) .blade { animation-delay: -.05s; }
 .rotor .scarf-tail { transform-box: fill-box; transform-origin: top left; animation: flap .5s ease-in-out infinite alternate; }
@@ -247,7 +257,6 @@ button.danger { color: var(--bad); border-color: var(--bad); }
 .rotor[data-mood="error"] { color: var(--warn); }
 .rotor[data-mood="error"] .brow, .rotor[data-mood="error"] .steam { display: block; }
 .rotor[data-mood="error"] .iris { transform: scale(.7); }
-.rotor[data-mood="error"] .body-group { animation: wobble .45s ease-in-out 3; }
 .rotor[data-mood="error"] .steam { animation: steam 1s ease-out infinite; }
 .rotor[data-mood="sleep"] .eye { display: none; }
 .rotor[data-mood="sleep"] .eye-closed, .rotor[data-mood="sleep"] .zzz { display: block; }
@@ -259,25 +268,276 @@ button.danger { color: var(--bad); border-color: var(--bad); }
 .rotor[data-mood="sleep"] .zzz text:nth-child(2) { animation-delay: .4s; }
 .rotor[data-mood="sleep"] .zzz text:nth-child(3) { animation-delay: .8s; }
 
-/* tricks (class added for a moment by mascot.js) */
-.rotor.roll .body-group { animation: roll 1.2s cubic-bezier(.37,0,.63,1) 1; }
-.rotor.roll .blade-wrap .blade { animation-duration: .06s; }
-.rotor.flip .body-group { animation: flip 1.1s ease-in-out 1; }
-.rotor.waggle .body-group { animation: waggle .35s ease-in-out 4 alternate; }
+/* tricks (class added for a moment by mascot.js). Each moves .body-group, lights each rotor's disc by
+   its thrust, and slides/scales the ground shadow with position and altitude. */
+.rotor .disc { opacity: .6; }
+.rotor.flip .body-group { animation: flip 1.5s linear 1; }
+.rotor.flip .rotor-l .disc { animation: flip-l 1.5s linear 1; }
+.rotor.flip .rotor-r .disc { animation: flip-r 1.5s linear 1; }
+.rotor.flip .shadow { animation: flip-shadow 1.5s ease-in-out 1; }
+.rotor.dart-r .body-group { animation: dart-r 2.6s ease-in-out 1; }
+.rotor.dart-r .rotor-l .disc { animation: dart-r-l 2.6s linear 1; }
+.rotor.dart-r .rotor-r .disc { animation: dart-r-r 2.6s linear 1; }
+.rotor.dart-r .shadow { animation: dart-r-shadow 2.6s ease-in-out 1; }
+.rotor.dart-l .body-group { animation: dart-l 2.6s ease-in-out 1; }
+.rotor.dart-l .rotor-l .disc { animation: dart-l-l 2.6s linear 1; }
+.rotor.dart-l .rotor-r .disc { animation: dart-l-r 2.6s linear 1; }
+.rotor.dart-l .shadow { animation: dart-l-shadow 2.6s ease-in-out 1; }
+.rotor.hop .body-group { animation: hop 3.2s ease-in-out 1; }
+.rotor.hop .disc { animation: hop-disc 3.2s linear 1; }
+.rotor.hop .shadow { animation: hop-shadow 3.2s ease-in-out 1; }
+.rotor.sputter .body-group { animation: sputter 1.8s ease-in-out 1; }
+.rotor.sputter .rotor-l .disc { animation: sputter-l 1.8s linear 1; }
+.rotor.sputter .rotor-r .disc { animation: sputter-r 1.8s linear 1; }
+.rotor.sputter .shadow { animation: sputter-shadow 1.8s ease-in-out 1; }
 .rotor.look .iris { animation: look 1.6s ease-in-out 1; }
 
+/* idle hover: station-keeping drift. Acceleration comes from tilt, so the tilt is opposite the
+   displacement (leaning back toward the hold point at each extreme) and level at the middle. */
+@keyframes hover { 0%, 50%, 100% { transform: translate(0, 0) rotate(0deg) } 25% { transform: translate(6px, -3px) rotate(-4deg) } 75% { transform: translate(-6px, -3px) rotate(4deg) } }
+@keyframes shadow { 0%, 50%, 100% { transform: translateX(0) scale(1) } 25% { transform: translateX(6px) scale(.94) } 75% { transform: translateX(-6px) scale(.94) } }
+
+@keyframes flip {
+  0% { transform: translate(0px, 0px) rotate(0deg) }
+  16% { transform: translate(0px, -12px) rotate(0deg) }
+  24% { transform: translate(0px, -24px) rotate(12deg) }
+  30% { transform: translate(0px, -31px) rotate(66deg) }
+  37% { transform: translate(0px, -36px) rotate(128deg) }
+  44% { transform: translate(0px, -38px) rotate(190deg) }
+  50% { transform: translate(0px, -36px) rotate(244deg) }
+  56% { transform: translate(0px, -31px) rotate(300deg) }
+  60% { transform: translate(0px, -26px) rotate(340deg) }
+  64% { transform: translate(0px, -20px) rotate(360deg) }
+  72% { transform: translate(0px, -8px) rotate(360deg) }
+  82% { transform: translate(0px, 3px) rotate(360deg) }
+  90% { transform: translate(0px, 1px) rotate(360deg) }
+  100% { transform: translate(0px, 0px) rotate(360deg) }
+}
+@keyframes flip-l {
+  0% { opacity: 0.6 }
+  4% { opacity: 1 }
+  24% { opacity: 1 }
+  26% { opacity: 0.15 }
+  56% { opacity: 0.15 }
+  58% { opacity: 0.3 }
+  64% { opacity: 0.3 }
+  66% { opacity: 1 }
+  84% { opacity: 1 }
+  100% { opacity: 0.6 }
+}
+@keyframes flip-r {
+  0% { opacity: 0.6 }
+  4% { opacity: 1 }
+  16% { opacity: 1 }
+  18% { opacity: 0.3 }
+  24% { opacity: 0.3 }
+  26% { opacity: 0.15 }
+  56% { opacity: 0.15 }
+  58% { opacity: 1 }
+  84% { opacity: 1 }
+  100% { opacity: 0.6 }
+}
+@keyframes flip-shadow {
+  0% { transform: translateX(0px) scale(1); opacity: 1.0 }
+  16% { transform: translateX(0px) scale(0.85); opacity: 0.91 }
+  44% { transform: translateX(0px) scale(0.58); opacity: 0.75 }
+  64% { transform: translateX(0px) scale(0.72); opacity: 0.83 }
+  82% { transform: translateX(0px) scale(1.03); opacity: 1.0 }
+  100% { transform: translateX(0px) scale(1); opacity: 1.0 }
+}
+@keyframes dart-r {
+  0% { transform: translate(0px, 0px) rotate(0deg) }
+  6% { transform: translate(0px, 0px) rotate(7deg) }
+  12% { transform: translate(2px, 1px) rotate(16deg) }
+  32% { transform: translate(22px, 2px) rotate(16deg) }
+  38% { transform: translate(29px, 1px) rotate(4deg) }
+  44% { transform: translate(34px, 1px) rotate(-12deg) }
+  50% { transform: translate(38px, 2px) rotate(-16deg) }
+  58% { transform: translate(40px, 2px) rotate(-16deg) }
+  70% { transform: translate(33px, 2px) rotate(-16deg) }
+  76% { transform: translate(26px, 1px) rotate(-4deg) }
+  82% { transform: translate(18px, 1px) rotate(10deg) }
+  88% { transform: translate(10px, 2px) rotate(16deg) }
+  96% { transform: translate(2px, 1px) rotate(6deg) }
+  100% { transform: translate(0px, 0px) rotate(0deg) }
+}
+@keyframes dart-r-l {
+  0% { opacity: 0.6 }
+  2% { opacity: 1 }
+  12% { opacity: 1 }
+  14% { opacity: 0.75 }
+  38% { opacity: 0.75 }
+  40% { opacity: 0.3 }
+  50% { opacity: 0.3 }
+  52% { opacity: 0.75 }
+  76% { opacity: 0.75 }
+  78% { opacity: 1 }
+  88% { opacity: 1 }
+  90% { opacity: 0.75 }
+  96% { opacity: 0.3 }
+  100% { opacity: 0.6 }
+}
+@keyframes dart-r-r {
+  0% { opacity: 0.6 }
+  2% { opacity: 0.3 }
+  12% { opacity: 0.3 }
+  14% { opacity: 0.75 }
+  38% { opacity: 0.75 }
+  40% { opacity: 1 }
+  50% { opacity: 1 }
+  52% { opacity: 0.75 }
+  76% { opacity: 0.75 }
+  78% { opacity: 0.3 }
+  88% { opacity: 0.3 }
+  90% { opacity: 0.75 }
+  96% { opacity: 1 }
+  100% { opacity: 0.6 }
+}
+@keyframes dart-r-shadow {
+  0% { transform: translateX(0px) scale(1); opacity: 1.0 }
+  12% { transform: translateX(2px) scale(1); opacity: 1.0 }
+  32% { transform: translateX(22px) scale(1); opacity: 1.0 }
+  58% { transform: translateX(40px) scale(1); opacity: 1.0 }
+  70% { transform: translateX(33px) scale(1); opacity: 1.0 }
+  88% { transform: translateX(10px) scale(1); opacity: 1.0 }
+  100% { transform: translateX(0px) scale(1); opacity: 1.0 }
+}
+@keyframes dart-l {
+  0% { transform: translate(0px, 0px) rotate(0deg) }
+  6% { transform: translate(0px, 0px) rotate(-7deg) }
+  12% { transform: translate(-2px, 1px) rotate(-16deg) }
+  32% { transform: translate(-22px, 2px) rotate(-16deg) }
+  38% { transform: translate(-29px, 1px) rotate(-4deg) }
+  44% { transform: translate(-34px, 1px) rotate(12deg) }
+  50% { transform: translate(-38px, 2px) rotate(16deg) }
+  58% { transform: translate(-40px, 2px) rotate(16deg) }
+  70% { transform: translate(-33px, 2px) rotate(16deg) }
+  76% { transform: translate(-26px, 1px) rotate(4deg) }
+  82% { transform: translate(-18px, 1px) rotate(-10deg) }
+  88% { transform: translate(-10px, 2px) rotate(-16deg) }
+  96% { transform: translate(-2px, 1px) rotate(-6deg) }
+  100% { transform: translate(0px, 0px) rotate(0deg) }
+}
+@keyframes dart-l-l {
+  0% { opacity: 0.6 }
+  2% { opacity: 0.3 }
+  12% { opacity: 0.3 }
+  14% { opacity: 0.75 }
+  38% { opacity: 0.75 }
+  40% { opacity: 1 }
+  50% { opacity: 1 }
+  52% { opacity: 0.75 }
+  76% { opacity: 0.75 }
+  78% { opacity: 0.3 }
+  88% { opacity: 0.3 }
+  90% { opacity: 0.75 }
+  96% { opacity: 1 }
+  100% { opacity: 0.6 }
+}
+@keyframes dart-l-r {
+  0% { opacity: 0.6 }
+  2% { opacity: 1 }
+  12% { opacity: 1 }
+  14% { opacity: 0.75 }
+  38% { opacity: 0.75 }
+  40% { opacity: 0.3 }
+  50% { opacity: 0.3 }
+  52% { opacity: 0.75 }
+  76% { opacity: 0.75 }
+  78% { opacity: 1 }
+  88% { opacity: 1 }
+  90% { opacity: 0.75 }
+  96% { opacity: 0.3 }
+  100% { opacity: 0.6 }
+}
+@keyframes dart-l-shadow {
+  0% { transform: translateX(0px) scale(1); opacity: 1.0 }
+  12% { transform: translateX(-2px) scale(1); opacity: 1.0 }
+  32% { transform: translateX(-22px) scale(1); opacity: 1.0 }
+  58% { transform: translateX(-40px) scale(1); opacity: 1.0 }
+  70% { transform: translateX(-33px) scale(1); opacity: 1.0 }
+  88% { transform: translateX(-10px) scale(1); opacity: 1.0 }
+  100% { transform: translateX(0px) scale(1); opacity: 1.0 }
+}
+@keyframes hop {
+  0% { transform: translate(0px, 0px) rotate(0deg) }
+  20% { transform: translate(0px, 8px) rotate(0deg) }
+  30% { transform: translate(0px, 15px) rotate(0deg) }
+  34% { transform: translate(0px, 16px) rotate(0deg) }
+  66% { transform: translate(0px, 16px) rotate(0deg) }
+  78% { transform: translate(0px, 8px) rotate(0deg) }
+  86% { transform: translate(0px, -4px) rotate(0deg) }
+  94% { transform: translate(0px, 1px) rotate(0deg) }
+  100% { transform: translate(0px, 0px) rotate(0deg) }
+}
+@keyframes hop-disc {
+  0% { opacity: 0.6 }
+  4% { opacity: 0.3 }
+  22% { opacity: 0.3 }
+  24% { opacity: 1 }
+  34% { opacity: 0.8 }
+  40% { opacity: 0.05 }
+  62% { opacity: 0.05 }
+  68% { opacity: 1 }
+  84% { opacity: 1 }
+  90% { opacity: 0.5 }
+  100% { opacity: 0.6 }
+}
+@keyframes hop-shadow {
+  0% { transform: translateX(0px) scale(1); opacity: 1.0 }
+  30% { transform: translateX(0px) scale(1.12); opacity: 1.0 }
+  34% { transform: translateX(0px) scale(1.15); opacity: 1.0 }
+  66% { transform: translateX(0px) scale(1.15); opacity: 1.0 }
+  86% { transform: translateX(0px) scale(0.95); opacity: 0.97 }
+  100% { transform: translateX(0px) scale(1); opacity: 1.0 }
+}
+@keyframes sputter {
+  0% { transform: translate(0px, 0px) rotate(0deg) }
+  8% { transform: translate(1px, 2px) rotate(8deg) }
+  16% { transform: translate(4px, 7px) rotate(18deg) }
+  24% { transform: translate(7px, 10px) rotate(10deg) }
+  32% { transform: translate(8px, 9px) rotate(-6deg) }
+  44% { transform: translate(6px, 4px) rotate(-8deg) }
+  56% { transform: translate(3px, 0px) rotate(-2deg) }
+  68% { transform: translate(0px, -2px) rotate(3deg) }
+  82% { transform: translate(0px, 0px) rotate(-1deg) }
+  100% { transform: translate(0px, 0px) rotate(0deg) }
+}
+@keyframes sputter-l {
+  0% { opacity: 0.6 }
+  4% { opacity: 0.8 }
+  16% { opacity: 0.8 }
+  24% { opacity: 0.5 }
+  32% { opacity: 0.9 }
+  56% { opacity: 0.8 }
+  100% { opacity: 0.6 }
+}
+@keyframes sputter-r {
+  0% { opacity: 0.6 }
+  4% { opacity: 0.05 }
+  8% { opacity: 0.6 }
+  10% { opacity: 0.05 }
+  16% { opacity: 0.1 }
+  18% { opacity: 1 }
+  30% { opacity: 1 }
+  40% { opacity: 0.75 }
+  100% { opacity: 0.6 }
+}
+@keyframes sputter-shadow {
+  0% { transform: translateX(0px) scale(1); opacity: 1.0 }
+  16% { transform: translateX(4px) scale(1.06); opacity: 1.0 }
+  24% { transform: translateX(7px) scale(1.08); opacity: 1.0 }
+  44% { transform: translateX(6px) scale(1.03); opacity: 1.0 }
+  68% { transform: translateX(0px) scale(0.98); opacity: 0.99 }
+  100% { transform: translateX(0px) scale(1); opacity: 1.0 }
+}
+
 @keyframes blade { 0%, 100% { transform: scaleX(1) } 50% { transform: scaleX(.06) } }
-@keyframes hover { 50% { transform: translateY(-9px) } }
-@keyframes shadow { 50% { transform: scale(.82); opacity: .6 } }
 @keyframes flap { to { transform: rotate(12deg) } }
 @keyframes blink { 0%, 95%, 100% { transform: scaleY(1) } 97% { transform: scaleY(.1) } }
 @keyframes beacon { 50% { opacity: .25 } }
 @keyframes look { 0%, 100% { transform: translateX(0) } 30% { transform: translateX(-7px) } 70% { transform: translateX(7px) } }
 @keyframes sweep { from { transform: rotate(-14deg) } to { transform: rotate(14deg) } }
-@keyframes roll { 0% { transform: translateY(0) rotate(0deg) } 20% { transform: translateY(-14px) rotate(20deg) } 50% { transform: translateY(-30px) rotate(180deg) } 80% { transform: translateY(-14px) rotate(340deg) } 100% { transform: translateY(0) rotate(360deg) } }
-@keyframes flip { 0% { transform: translateY(0) scaleY(1) } 30% { transform: translateY(-30px) scaleY(1) } 55% { transform: translateY(-36px) scaleY(-1) } 80% { transform: translateY(-10px) scaleY(1) } 100% { transform: translateY(0) } }
-@keyframes waggle { from { transform: rotate(-10deg) } to { transform: rotate(10deg) } }
-@keyframes wobble { 25% { transform: rotate(-9deg) } 75% { transform: rotate(9deg) } }
 @keyframes steam { from { transform: translateY(0); opacity: 1 } to { transform: translateY(-18px); opacity: 0 } }
 @keyframes zzz { 50% { transform: translateY(-6px); opacity: .5 } }
 
