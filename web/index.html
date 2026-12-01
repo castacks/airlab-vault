@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=VT323&family=Share+Tech+Mono&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/ui.css?v=8">
+  <link rel="stylesheet" href="css/ui.css?v=9">
 </head>
 <body>
 <div class="crt">
@@ -50,6 +50,10 @@
             <input id="login-id" placeholder="andrew id" autocapitalize="none" autocorrect="off" spellcheck="false">
             <button class="small primary">GO <svg class="ico" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 1 L9 5 L2 9 Z" fill="currentColor"/></svg></button>
           </form>
+          <div id="remembered" class="row remembered" hidden>
+            <button id="btn-continue" class="small primary"></button>
+            <button id="btn-forget" class="small ghost">NOT YOU?</button>
+          </div>
           <div id="held" class="held" hidden></div>
           <div class="vaults" id="vaults"></div>
           <div class="home-links full-only">
@@ -253,6 +257,6 @@
   </div>
   <div id="toast" class="toast"></div>
 </div>
-<script type="module" src="js/app.js?v=8"></script>
+<script type="module" src="js/app.js?v=9"></script>
 </body>
 </html>

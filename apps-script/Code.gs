@@ -20,8 +20,7 @@ const SHEETS = {
           'status', 'current_holder', 'current_location', 'updated_at', 'last_action', 'last_by',
           'photo_file_id', 'thumb', 'added_by'],
   Movements: ['timestamp', 'txn_id', 'kiosk_id', 'kiosk_location', 'action', 'serial',
-              'andrew_id', 'card_hash', 'client_time', 'note', 'for_andrew_id', 'user_note'],
-  People: ['card_hash', 'andrew_id', 'display_name', 'first_seen'],
+              'andrew_id', 'client_time', 'note', 'for_andrew_id', 'user_note'],
   Groups: ['group', 'andrew_id', 'note'],
   Locations: ['location_id', 'label'],
   Kiosks: ['kiosk_id', 'token', 'default_location', 'last_seen'],
@@ -69,13 +68,6 @@ const ACTIONS = {
     kiosk: { id: kiosk.id, registered: kiosk.registered, default_location: kiosk.defaultLocation },
     serverTime: new Date().toISOString(),
   }),
-  whois: (req) => ({ person: whois_(req.card) }),
-  registerCard: (req) => {
-    const id = cleanId_(req.andrew_id);
-    if (!req.card || !id) throw new Error('card_and_andrew_id_required');
-    registerCard_(req.card, id);
-    return { person: { andrew_id: id } };
-  },
   txn: (req, kiosk) => txn_(req.txn, kiosk),
   log: (req) => ({ movements: recent_(Number(req.limit) || 50, req.serial) }),
   photo: (req) => ({ dataUrl: photo_(req.serial) }),
@@ -164,31 +156,10 @@ function mayTake_(groups, itemGroups, andrewId) {
   return list.some(g => inGroup_(groups, g, andrewId));
 }
 
-function whois_(card) {
-  if (!card) return null;
-  const h = cardHash_(card);
-  const p = rows_('People').find(x => x.card_hash === h);
-  return p ? { andrew_id: p.andrew_id, display_name: p.display_name } : null;
-}
-
-function registerCard_(card, andrewId) {
-  const h = cardHash_(card);
-  const t = table_('People');
-  const r = t.data.findIndex((row, i) => i > 0 && row[t.col.card_hash] === h);
-  if (r > 0) t.sh.getRange(r + 1, t.col.andrew_id + 1).setValue(andrewId);
-  else append_('People', { card_hash: h, andrew_id: andrewId, first_seen: new Date() });
-  return h;
-}
-
-function cardHash_(card) {
-  const salt = PropertiesService.getScriptProperties().getProperty('SALT');
-  return sha256_(salt + ':card:' + String(card).trim()).slice(0, 24);
-}
-
 // ---------------------------------------------------------------- transactions
 
 /**
- * txn = { id, type: 'OUT'|'IN', location, card, andrew_id, for_andrew_id, note, items: [serial], client_time }
+ * txn = { id, type: 'OUT'|'IN', location, andrew_id, for_andrew_id, note, items: [serial], client_time }
  * Idempotent on txn.id so the kiosk's offline queue can safely retry.
  */
 function txn_(txn, kiosk) {
@@ -204,18 +175,8 @@ function txn_(txn, kiosk) {
       return { duplicate: true, warnings: [] };
     }
 
-    let andrewId = cleanId_(txn.andrew_id);
-    let cardHash = '';
-    if (txn.card) {
-      if (andrewId) {
-        cardHash = registerCard_(txn.card, andrewId);
-      } else {
-        cardHash = cardHash_(txn.card);
-        const p = whois_(txn.card);
-        if (p) andrewId = p.andrew_id;
-      }
-    }
-    if (type === 'OUT' && !andrewId && !cardHash) throw new Error('checkout_needs_person');
+    const andrewId = cleanId_(txn.andrew_id);
+    if (!andrewId) throw new Error('andrew_id_required');
 
     const groups = groups_();
     const forId = cleanId_(txn.for_andrew_id);
@@ -223,7 +184,7 @@ function txn_(txn, kiosk) {
     if (forId && !inGroup_(groups, STAFF_GROUP, andrewId)) {
       warnings.push(andrewId + ' is not in "' + STAFF_GROUP + '"; logged as on behalf of ' + forId + ' anyway');
     }
-    const holder = forId || andrewId || ('card:' + cardHash);
+    const holder = forId || andrewId;
 
     const t = table_('Items');
     const c = t.col;
@@ -259,13 +220,13 @@ function txn_(txn, kiosk) {
             current_location: location,
             updated_at: now,
             last_action: type,
-            last_by: andrewId || (cardHash ? 'card:' + cardHash : ''),
+            last_by: andrewId,
           });
         }
       }
       rows.push({
         timestamp: now, txn_id: txn.id, kiosk_id: kiosk.id, kiosk_location: location, action: type,
-        serial: serial, andrew_id: andrewId, card_hash: cardHash, client_time: txn.client_time || '',
+        serial: serial, andrew_id: andrewId, client_time: txn.client_time || '',
         note: notes.join(' '), for_andrew_id: forId, user_note: String(txn.note || '').slice(0, 500),
       });
     });

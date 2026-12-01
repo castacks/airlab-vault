@@ -8,7 +8,8 @@ import { kv } from './store.js';
 
 const SETTINGS_KEY = 'airlab.kiosk.settings';
 // apiUrl: blank = the AirLab server, 'demo' = local-only demo data. token: optional, from the Kiosks tab.
-const DEFAULTS = { apiUrl: '', token: '', deviceId: '', location: '', kioskMode: false, sound: true };
+// lastUser: the Andrew ID to offer on a personal device (never kept in kiosk mode).
+const DEFAULTS = { apiUrl: '', token: '', deviceId: '', location: '', kioskMode: false, sound: true, lastUser: '' };
 const ITEM_FIELDS = ['name', 'description', 'category', 'home_location', 'alt_code', 'groups'];
 // inactivity before the "still there?" countdown (?idle=<seconds> shortens it for testing)
 const IDLE_MS = (Number(new URLSearchParams(location.search).get('idle')) || 180) * 1000;
@@ -289,6 +290,9 @@ function renderHome() {
     <div class="vault ${l.location_id === settings.location ? 'here' : ''}">
       <b>${esc(shortLoc(l.location_id))}</b><small>${counts[l.location_id] || 0} ITEMS${l.location_id === settings.location ? ' · YOU ARE HERE' : ''}</small>
     </div>`).join('');
+  const who = !settings.kioskMode && settings.lastUser;
+  $('#remembered').hidden = !who;
+  if (who) $('#btn-continue').textContent = `CONTINUE AS ${who.toUpperCase()}`;
   $('#held').hidden = !held.length;
   $('#held').innerHTML = held.length ? `<b>${held.length} ITEM${held.length > 1 ? 'S' : ''} READY:</b> ${held.map(s => esc(itemBySerial(s)?.name || s)).join(', ')}
     <div class="dim">Now type your Andrew ID.</div>` : '';
@@ -306,6 +310,7 @@ function startSession(user) {
   if (!user) return;
   if (!/^[a-z][a-z0-9]{1,15}$/.test(user)) { sfx.bad(); toast('THAT DOESN\'T LOOK LIKE AN ANDREW ID', 'bad'); return; }
   session = { user, recipient: user, note: '', order: [], targets: new Map() };
+  if (!settings.kioskMode && settings.lastUser !== user) { settings.lastUser = user; saveSettings(); }
   for (const it of catalog.items) {
     if (it.status === 'out' && String(it.holder || '').toLowerCase() === user) addRow(normalizeSerial(it.serial), ME);
   }
@@ -862,6 +867,7 @@ async function submitSettings(e) {
     const el = f.elements[k];
     if (el) next[k] = el.type === 'checkbox' ? el.checked : el.value.trim();
   }
+  if (next.kioskMode) next.lastUser = '';
   const backendChanged = next.apiUrl !== settings.apiUrl || next.token !== settings.token;
   settings = next;
   saveSettings();
@@ -971,6 +977,8 @@ $$('.tabs button').forEach(b => b.addEventListener('click', () => {
 $$('[data-view-go]').forEach(b => b.addEventListener('click', () => showView(b.dataset.viewGo)));
 $('#form-login').addEventListener('submit', (e) => { e.preventDefault(); sfx.ok(); startSession($('#login-id').value); });
 $('#btn-cam-start').addEventListener('click', startCamera);
+$('#btn-continue').addEventListener('click', () => { sfx.ok(); startSession(settings.lastUser); });
+$('#btn-forget').addEventListener('click', () => { settings.lastUser = ''; saveSettings(); renderHome(); });
 $('#btn-type').addEventListener('click', typeCode);
 $('#file-scan').addEventListener('change', (e) => { scanPhoto(e.target.files[0]); e.target.value = ''; });
 $('#btn-home-add').addEventListener('click', () => openItem(null, { returnTo: 'home' }));

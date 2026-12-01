@@ -40,8 +40,6 @@ export class RemoteApi {
     return data;
   }
 
-  whois(card) { return this.call('whois', { card }).then(d => d.person); }
-  registerCard(card, andrew_id) { return this.call('registerCard', { card, andrew_id }); }
   txn(txn) { return this.call('txn', { txn }); }
   log(limit = 50, serial) { return this.call('log', { limit, serial }).then(d => d.movements); }
   photo(serial) { return this.call('photo', { serial }).then(d => d.dataUrl); }
@@ -87,21 +85,10 @@ export class DemoApi {
     return out;
   }
 
-  async whois(card) {
-    return this.db.people[card] || null;
-  }
-
-  async registerCard(card, andrew_id) {
-    this.db.people[card] = { andrew_id };
-    this.save();
-    return { ok: true };
-  }
-
   async txn(t) {
     if (this.db.movements.some(m => m.txn_id === t.id)) return { duplicate: true, warnings: [] };
-    let andrew = (t.andrew_id || '').toLowerCase();
-    if (t.card && andrew) this.db.people[t.card] = { andrew_id: andrew };
-    if (t.card && !andrew) andrew = this.db.people[t.card]?.andrew_id || '';
+    const andrew = (t.andrew_id || '').toLowerCase();
+    if (!andrew) throw new ApiError('andrew_id_required');
     const forId = (t.for_andrew_id || '').toLowerCase();
     const warnings = [];
     for (const raw of t.items) {
@@ -113,7 +100,7 @@ export class DemoApi {
       else {
         if (t.type === 'OUT' && it.status === 'out') note = `was_out_to:${it.holder}`;
         it.status = t.type === 'OUT' ? 'out' : 'in';
-        it.holder = t.type === 'OUT' ? (forId || andrew || 'card') : '';
+        it.holder = t.type === 'OUT' ? (forId || andrew) : '';
         it.location = t.location;
         it.updated_at = new Date().toISOString();
         it.last_action = t.type;
@@ -219,7 +206,6 @@ function seed() {
       { location_id: loc, label: 'AirLab Squirrel Hill' },
     ],
     groups: [{ group: 'pilots', andrew_id: 'pilot1' }, { group: STAFF_GROUP, andrew_id: 'boss' }],
-    people: {},
     movements: [],
     photos: {},
     logs: [],
