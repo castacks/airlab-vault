@@ -16,6 +16,7 @@ const ITEM_FIELDS = ['name', 'description', 'category', 'home_location', 'alt_co
 const IDLE_MS = (Number(new URLSearchParams(location.search).get('idle')) || 180) * 1000;
 const IDLE_COUNTDOWN = 30;         // seconds shown in that countdown
 const SLEEP_MS = 5 * 60_000;
+const CAMERA_IDLE_MS = 45_000;    // the session camera pauses after this long without a scan or tap
 const DONE_SECS = 10;
 const CATALOG_REFRESH_MS = 5 * 60_000;
 const ME = 'me';                   // session target meaning "checked out to the session's person"
@@ -229,10 +230,10 @@ async function startCamera() {
   }
 }
 
-function stopCamera() {
+function stopCamera(label = 'TAP TO START CAMERA') {
   scanner.stop();
   $('#cam-off').hidden = false;
-  $('#btn-cam-start').textContent = 'TAP TO START CAMERA';
+  $('#btn-cam-start').textContent = label;
 }
 
 /** Every scan lands here; what it means depends on the screen. */
@@ -906,6 +907,7 @@ setInterval(() => {
     if (adminPin && idle > IDLE_MS) lock();
     return;
   }
+  if (view === 'session' && scanner.running && idle > CAMERA_IDLE_MS) stopCamera('CAMERA PAUSED · TAP TO SCAN');
   if (view === 'done' || idleTimer) return;
   if (idle > IDLE_MS) showIdle();
 }, 2000);
@@ -956,7 +958,7 @@ $$('.tabs button').forEach(b => b.addEventListener('click', () => {
 }));
 $$('[data-view-go]').forEach(b => b.addEventListener('click', () => showView(b.dataset.viewGo)));
 $('#form-login').addEventListener('submit', (e) => { e.preventDefault(); sfx.ok(); startSession($('#login-id').value); });
-$('#btn-cam-start').addEventListener('click', startCamera);
+$('#cam-off').addEventListener('click', () => { bumpActivity(); startCamera(); });
 $('#btn-continue').addEventListener('click', () => { sfx.ok(); startSession(settings.lastUser); });
 $('#btn-forget').addEventListener('click', () => { settings.lastUser = ''; saveSettings(); renderHome(); });
 $('#btn-type').addEventListener('click', typeCode);
