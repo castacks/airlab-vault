@@ -122,18 +122,23 @@ export async function imageToDataUrl(file, max, quality = 0.82) {
   return c.toDataURL('image/jpeg', quality);
 }
 
-// Inventory serials are "AL-" + 8 digits. The prefix is what tells our labels apart
+// Inventory serials are "AL-<n>" (AL-1, AL-23). The prefix is what tells our labels apart
 // from manufacturer barcodes and serial stickers on the same object.
-export const SERIAL_DIGITS = 8;
-const SERIAL_RE = /^AL-?(\d{1,8})$/;
+const SERIAL_RE = /^AL-?0*(\d{1,8})$/;
 
 /** Typed-input helper: a bare number means that serial ("12" -> "AL12"). Scans never get this. */
 export const typedSerial = (s) => (/^\s*\d{1,8}\s*$/.test(s) ? `AL${s.trim()}` : s);
 
-/** Canonical form ("al12", "AL-00000012" -> "AL-00000012"), or null if not a serial. */
+/** Canonical form ("al12", "AL-0012" -> "AL-12"), or null if not a serial. */
 export function normalizeSerial(raw) {
   const m = String(raw || '').trim().toUpperCase().match(SERIAL_RE);
-  return m ? `AL-${m[1].padStart(SERIAL_DIGITS, '0')}` : null;
+  return m ? `AL-${Number(m[1])}` : null;
+}
+
+/** Next free serial after the highest one in `items`. */
+export function nextSerial(items) {
+  const nums = items.map(i => normalizeSerial(i.serial)).filter(Boolean).map(s => Number(s.slice(3)));
+  return `AL-${Math.max(0, ...nums) + 1}`;
 }
 
 /**

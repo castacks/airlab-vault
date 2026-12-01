@@ -1,12 +1,18 @@
 // Backend client. `RemoteApi` talks to the Apps Script web app; `DemoApi` keeps
 // everything in localStorage so the UI can be tried with no backend at all.
+import { normalizeSerial, nextSerial } from './scanner.js';
 
-import { normalizeSerial } from './scanner.js';
+// AirLab's deployed Apps Script. Safe to publish: writes are attributed to a device,
+// and admin changes need the PIN.
+export const DEFAULT_API_URL =
+  'https://script.google.com/macros/s/AKfycbxgoHj10WySIb6gtNhki9JZRPXnDRQmMwiDG451y2DqzIXSoG5hD3csA9gfVHHTlaDjUw/exec';
+export const STAFF_GROUP = 'staff';
 
 export class RemoteApi {
   constructor(settings) {
-    this.url = settings.apiUrl;
+    this.url = settings.apiUrl || DEFAULT_API_URL;
     this.token = settings.token;
+    this.device = settings.deviceId;
     this.demo = false;
   }
 
@@ -15,7 +21,7 @@ export class RemoteApi {
     const res = await fetch(this.url, {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ action, token: this.token, ...body }),
+      body: JSON.stringify({ action, token: this.token, device: this.device, ...body }),
     });
     if (!res.ok) throw new Error(`http_${res.status}`);
     const data = await res.json();
@@ -26,7 +32,8 @@ export class RemoteApi {
   async catalog() {
     const u = new URL(this.url);
     u.searchParams.set('action', 'catalog');
-    u.searchParams.set('token', this.token);
+    if (this.token) u.searchParams.set('token', this.token);
+    u.searchParams.set('device', this.device);
     const res = await fetch(u);
     const data = await res.json();
     if (!data.ok) throw new ApiError(data.error);
@@ -38,8 +45,15 @@ export class RemoteApi {
   log(limit = 50, serial) { return this.call('log', { limit, serial }).then(d => d.movements); }
   photo(serial) { return this.call('photo', { serial }).then(d => d.dataUrl); }
   verifyPin(pin) { return this.call('admin.verify', { pin }); }
-  saveItem(pin, item, photo, thumb) { return this.call('admin.saveItem', { pin, item, photo, thumb }).then(d => d.item); }
+  saveItem(pin, item, photo, thumb, create) {
+    return this.call('admin.saveItem', { pin, item, photo, thumb, create }).then(d => d.item);
+  }
+  addItem(item, photo, thumb) { return this.call('addItem', { item, photo, thumb }).then(d => d.item); }
+  deleteItem(pin, serial) { return this.call('admin.deleteItem', { pin, serial }); }
   addLocation(pin, label) { return this.call('admin.addLocation', { pin, label }).then(d => d.locations); }
+  setGroupMember(pin, group, andrew_id, remove = false) {
+    return this.call('admin.setGroupMember', { pin, group, andrew_id, remove }).then(d => d.groups);
+  }
 }
 
 export class ApiError extends Error {}
@@ -49,9 +63,10 @@ export function isPermanent(err) {
   return err instanceof ApiError && !/lock|timeout|service/i.test(err.message);
 }
 
-const DEMO_KEY = 'airlab.demo.db.v2';
+const DEMO_KEY = 'airlab.demo.db.v3';
 const DEMO_PIN = '000000';
 
+/** Mirrors the Apps Script behaviour closely enough to develop and test the UI offline. */
 export class DemoApi {
   constructor() {
     this.demo = true;
@@ -61,7 +76,14 @@ export class DemoApi {
   save() { localStorage.setItem(DEMO_KEY, JSON.stringify(this.db)); }
 
   async catalog() {
-    return { ok: true, items: this.db.items, locations: this.db.locations, serverTime: new Date().toISOString() };
+    return { ok: true, items: this.db.items, locations: this.db.locations, groups: this.groups(),
+             kiosk: { id: 'demo', registered: true }, serverTime: new Date().toISOString() };
+  }
+
+  groups() {
+    const out = {};
+    for (const g of this.db.groups) (out[g.group] ??= []).push(g.andrew_id);
+    return out;
   }
 
   async whois(card) {
@@ -73,6 +95,7 @@ export class DemoApi {
     let andrew = (t.andrew_id || '').toLowerCase();
     if (t.card && andrew) this.db.people[t.card] = { andrew_id: andrew };
     if (t.card && !andrew) andrew = this.db.people[t.card]?.andrew_id || '';
+    const forId = (t.for_andrew_id || '').toLowerCase();
     const warnings = [];
     for (const raw of t.items) {
       const serial = normalizeSerial(raw) || String(raw).toUpperCase();
@@ -83,7 +106,7 @@ export class DemoApi {
       else {
         if (t.type === 'OUT' && it.status === 'out') note = `was_out_to:${it.holder}`;
         it.status = t.type === 'OUT' ? 'out' : 'in';
-        it.holder = t.type === 'OUT' ? (andrew || 'card') : '';
+        it.holder = t.type === 'OUT' ? (forId || andrew || 'card') : '';
         it.location = t.location;
         it.updated_at = new Date().toISOString();
         it.last_action = t.type;
@@ -91,7 +114,8 @@ export class DemoApi {
       }
       this.db.movements.unshift({
         timestamp: new Date().toISOString(), txn_id: t.id, kiosk_id: 'demo', kiosk_location: t.location,
-        action: t.type, serial, andrew_id: andrew, client_time: t.client_time, note,
+        action: t.type, serial, andrew_id: andrew, for_andrew_id: forId, client_time: t.client_time,
+        note, user_note: t.note || '',
       });
     }
     this.save();
@@ -109,26 +133,41 @@ export class DemoApi {
     return { ok: true };
   }
 
-  async saveItem(pin, item, photo, thumb) {
-    await this.verifyPin(pin);
-    const serial = item.serial ? normalizeSerial(item.serial) : null;
-    if (item.serial && !serial) throw new ApiError('bad_serial');
-    let it = serial && this.db.items.find(i => i.serial === serial);
+  async addItem(item, photo, thumb) {
+    if (!item.added_by) throw new ApiError('added_by_required');
+    return this.saveItem(null, { ...item, status: undefined }, photo, thumb, true, true);
+  }
+
+  async saveItem(pin, item, photo, thumb, create, skipPin = false) {
+    if (!skipPin) await this.verifyPin(pin);
+    const serial = item.serial ? normalizeSerial(item.serial) : nextSerial(this.db.items);
+    if (!serial) throw new ApiError('bad_serial');
+    let it = this.db.items.find(i => i.serial === serial);
+    if (it && create) throw new ApiError(`serial_in_use:${serial}`);
     if (!it) {
-      const max = Math.max(0, ...this.db.items.map(i => Number(i.serial.replace(/\D/g, '')) || 0));
-      it = { serial: serial || normalizeSerial(`AL${max + 1}`),
-             status: 'in', holder: '', location: item.home_location || '' };
+      it = { serial, status: 'in', holder: '', location: item.home_location || '', added_by: item.added_by || '' };
       this.db.items.push(it);
     }
-    Object.assign(it, {
-      name: item.name, description: item.description, category: item.category,
-      home_location: item.home_location, alt_code: item.alt_code, updated_at: new Date().toISOString(),
-    });
+    for (const k of ['name', 'description', 'category', 'home_location', 'alt_code', 'groups']) {
+      if (item[k] !== undefined) it[k] = item[k];
+    }
+    it.updated_at = new Date().toISOString();
     if (item.status === 'retired' || item.status === 'in') it.status = item.status;
     if (thumb) it.thumb = thumb;
     if (photo) { this.db.photos[it.serial] = photo; it.hasPhoto = true; }
+    this.db.logs.push({ event: create ? 'item_created' : 'item_updated', serial });
     this.save();
     return it;
+  }
+
+  async deleteItem(pin, serial) {
+    await this.verifyPin(pin);
+    const it = this.db.items.find(i => i.serial === serial);
+    if (!it) throw new ApiError('no_such_item');
+    this.db.logs.push({ event: 'item_deleted', serial, details: { ...it, thumb: undefined } });
+    this.db.items = this.db.items.filter(i => i !== it);
+    this.save();
+    return { ok: true };
   }
 
   async addLocation(pin, label) {
@@ -138,6 +177,16 @@ export class DemoApi {
     this.save();
     return this.db.locations;
   }
+
+  async setGroupMember(pin, group, andrew_id, remove = false) {
+    await this.verifyPin(pin);
+    group = group.trim().toLowerCase();
+    andrew_id = andrew_id.trim().toLowerCase();
+    this.db.groups = this.db.groups.filter(g => !(g.group === group && g.andrew_id === andrew_id));
+    if (!remove) this.db.groups.push({ group, andrew_id });
+    this.save();
+    return this.groups();
+  }
 }
 
 function load(key) {
@@ -146,8 +195,8 @@ function load(key) {
 
 function seed() {
   const loc = 'airlab-main';
-  const mk = (n, name, category, description) => ({
-    serial: normalizeSerial(`AL${n}`), name, category, description,
+  const mk = (n, name, category, description, groups = '') => ({
+    serial: `AL-${n}`, name, category, description, groups,
     home_location: loc, alt_code: '', status: 'in', holder: '', location: loc, thumb: '', hasPhoto: false,
   });
   return {
@@ -156,15 +205,16 @@ function seed() {
       mk(2, 'Ouster OS1-64 LiDAR', 'Sensors', '64-beam LiDAR with mounting plate and cable.'),
       mk(3, 'Jetson AGX Orin Dev Kit', 'Compute', 'Includes power brick and USB-C cable.'),
       mk(4, 'Fluke 117 Multimeter', 'Tools', 'Lives in the red tool drawer.'),
-      mk(5, 'Holybro Pixhawk 6X', 'Avionics', 'Flight controller, boxed, with GPS puck.'),
+      mk(5, 'Holybro Pixhawk 6X', 'Avionics', 'Flight controller, boxed, with GPS puck.', 'pilots'),
     ],
     locations: [
       { location_id: loc, label: 'AirLab Main' },
       { location_id: 'flight-cage', label: 'Flight Cage' },
-      { location_id: 'field-kit', label: 'Field Kit Room' },
     ],
+    groups: [{ group: 'pilots', andrew_id: 'pilot1' }, { group: STAFF_GROUP, andrew_id: 'boss' }],
     people: {},
     movements: [],
     photos: {},
+    logs: [],
   };
 }
