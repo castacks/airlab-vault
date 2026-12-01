@@ -30,7 +30,7 @@ if (!settings.deviceId) {
 }
 let api = makeApi();
 let catalog = { items: [], locations: [], groups: {} };
-let session = null;     // { user, card, recipient, note, order: [serial], targets: Map(serial -> ME | location_id) }
+let session = null;     // { user, recipient, note, order: [serial], targets: Map(serial -> ME | location_id) }
 let held = [];          // items scanned on the home screen before anyone identified
 let adminPin = null;    // set while SYS is unlocked
 let localOnlyUnlock = false;
@@ -245,29 +245,20 @@ async function onScan(raw) {
   const hit = lookup(raw);
   const view = currentView();
 
-  if (view === 'home') {
-    if (hit) holdItem(hit.serial);
-    else await identifyCard(raw);
+  // People sign in by typing their Andrew ID: the QR on the back of a CMU ID is the same on every
+  // card, so a scanned code can only ever mean an item.
+  if (!hit) {
+    sfx.bad();
+    toast(view === 'home' ? 'NOT AN ITEM LABEL · TYPE YOUR ANDREW ID TO START' : 'NOT AN AL- ITEM LABEL', 'bad');
     return;
   }
-  if (view === 'session' && session) {
-    if (hit) { await sessionScan(hit.serial); return; }
-    if (raw === session.card) return;
-    if (/^AL/i.test(raw.trim())) { sfx.bad(); toast(`UNREADABLE LABEL: ${raw.slice(0, 20)}`, 'bad'); return; }
-    // Another ID card: switch people (after confirming if there are unsaved changes).
-    if (changes().length) {
-      const r = await modal('SWITCH USER?', '<p>Another ID was scanned. Your unsaved changes will be dropped.</p>',
-        [{ label: 'KEEP GOING', value: 'no', primary: true }, { label: 'SWITCH', value: 'yes' }]);
-      if (r.action !== 'yes') return;
-    }
-    session = null;
-    await identifyCard(raw);
-  }
+  if (view === 'home') holdItem(hit.serial);
+  else if (view === 'session' && session) await sessionScan(hit.serial);
 }
 
 async function typeCode() {
   bumpActivity();
-  const r = await modal('TYPE CODE', `<p class="dim">The number on an item's AL- label${currentView() === 'home' ? ' (for your Andrew ID use the box on the right)' : ''}.</p>
+  const r = await modal('TYPE CODE', `<p class="dim">The number on an item's AL- label${currentView() === 'home' ? ' (your Andrew ID goes in the box on the right)' : ''}.</p>
     <input name="code" placeholder="12 or AL-12" inputmode="numeric" autocomplete="off">`,
     [{ label: 'CANCEL', value: 'cancel' }, { label: 'ADD', value: 'ok', primary: true }]);
   if (r.action !== 'ok' || !r.fields.code) return;
@@ -300,35 +291,21 @@ function renderHome() {
     </div>`).join('');
   $('#held').hidden = !held.length;
   $('#held').innerHTML = held.length ? `<b>${held.length} ITEM${held.length > 1 ? 'S' : ''} READY:</b> ${held.map(s => esc(itemBySerial(s)?.name || s)).join(', ')}
-    <div class="dim">Now scan your ID or type your Andrew ID.</div>` : '';
+    <div class="dim">Now type your Andrew ID.</div>` : '';
 }
 
 function holdItem(serial) {
   if (!held.includes(serial)) held.push(serial);
   sfx.ok();
-  toast(`${itemBySerial(serial)?.name || serial} · NOW SCAN YOUR ID`);
+  toast(`${itemBySerial(serial)?.name || serial} · NOW TYPE YOUR ANDREW ID`);
   renderHome();
 }
 
-async function identifyCard(card) {
-  sfx.ok();
-  mascot.set('scan', 1500);
-  let person = null;
-  try { person = await withTimeout(api.whois(card), 6000); } catch { /* offline: ask */ }
-  if (person?.andrew_id) { startSession(person.andrew_id, card); return; }
-  const r = await modal('NEW CARD', `<p>First time with this card. Enter your Andrew ID once and it will be remembered.</p>
-    <input name="andrew" placeholder="andrew id" autocapitalize="none" autocomplete="off">`,
-    [{ label: 'CANCEL', value: 'cancel' }, { label: 'OK', value: 'ok', primary: true }]);
-  const id = cleanId(r.fields.andrew);
-  if (r.action !== 'ok' || !id) return;
-  api.registerCard(card, id).catch(() => { /* remembered on its next checkout instead */ });
-  startSession(id, card);
-}
-
-function startSession(user, card = '') {
+function startSession(user) {
   user = cleanId(user);
   if (!user) return;
-  session = { user, card, recipient: user, note: '', order: [], targets: new Map() };
+  if (!/^[a-z][a-z0-9]{1,15}$/.test(user)) { sfx.bad(); toast('THAT DOESN\'T LOOK LIKE AN ANDREW ID', 'bad'); return; }
+  session = { user, recipient: user, note: '', order: [], targets: new Map() };
   for (const it of catalog.items) {
     if (it.status === 'out' && String(it.holder || '').toLowerCase() === user) addRow(normalizeSerial(it.serial), ME);
   }
@@ -512,7 +489,7 @@ async function confirmSession() {
   if (!rows.length) return;
   $('#btn-confirm').disabled = true;
   $('#btn-confirm').textContent = 'SAVING…';
-  const base = { andrew_id: s.user, card: s.card, note: s.note, client_time: new Date().toISOString() };
+  const base = { andrew_id: s.user, note: s.note, client_time: new Date().toISOString() };
   const txns = [];
   const outs = rows.filter(r => s.targets.get(r) === ME);
   if (outs.length) {
@@ -969,9 +946,9 @@ function tickClock() {
 }
 
 const TIPS = [
-  'HI! SCAN YOUR CMU ID TO START.',
+  'HI! TYPE YOUR ANDREW ID TO START.',
   'TAP ME FOR A BARREL ROLL!',
-  'YOU CAN SCAN ITEMS FIRST, THEN YOUR ID.',
+  'YOU CAN SCAN ITEMS FIRST, THEN TYPE YOUR ID.',
   'NO LABEL? REGISTER IT AFTER YOU SIGN IN.',
   'LEAVE A NOTE WHEN YOU SHARE GEAR.',
 ];
