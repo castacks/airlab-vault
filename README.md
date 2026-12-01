@@ -1,7 +1,7 @@
 # AirLab Vault — self-service inventory kiosk
 
 A static web app (tablet or phone) plus a Google Apps Script backend writing to one Google Sheet.
-Scan an item label (QR or barcode) and a CMU ID card (camera **or** a photo), then CHECK OUT / CHECK IN.
+Type your Andrew ID, scan item labels (QR or barcode, by camera **or** photo), then confirm where each item goes.
 No login needed. Anyone can add items (their Andrew ID is recorded). Editing, retiring or deleting
 items needs the admin PIN.
 
@@ -50,8 +50,7 @@ the log records both people. Any checkout can carry a free-text note.
 | Tab | What it is |
 |---|---|
 | `Items` | **Full inventory, one row per item, always current**: status (in/out/retired), current_holder, current_location, updated_at, last_action, last_by, groups, added_by, photo, thumbnail |
-| `Movements` | **Append-only log, one row per item per checkout/check-in**: time, txn_id, device, location, OUT/IN, serial, andrew_id, for_andrew_id, user_note, card hash |
-| `People` | salted card hash → Andrew ID (learned the first time a card is used) |
+| `Movements` | **Append-only log, one row per item per checkout/check-in**: time, txn_id, device, location, OUT/IN, serial, andrew_id, for_andrew_id, user_note |
 | `Locations` | where kiosks and items can be |
 | `Groups` | group, andrew_id (one row per membership) |
 | `Kiosks` | kiosk_id + token for registered devices (optional while any device is allowed) |
@@ -72,8 +71,8 @@ the log records both people. Any checkout can carry a free-text note.
 Item photos go to the Drive folder "AirLab Inventory Photos"; only a ~160px thumbnail is stored in `Items.thumb`.
 
 To change the PIN, edit `setAdminPin()` in the script, run it, then revert the edit.
-After code changes: paste the new `Code.gs`, run `setup` (adds new tabs/columns), then Deploy → Manage
-deployments → edit → new version (the URL stays the same).
+After code changes: `PATH=~/miniforge3/envs/gas/bin:$PATH clasp push` from `apps-script/`, then
+`clasp deploy -i <deployment id>` (the URL stays the same). New tabs/columns are added on the next request.
 
 ## Tablet setup
 1. Open the hosted URL in Chrome → ⋮ → *Add to Home screen / Install app*. Allow the camera once.
@@ -88,8 +87,10 @@ Later, for `inventory.theairlab.org`: add DNS `CNAME inventory → castacks.gith
 Settings → Pages and tick *Enforce HTTPS*. The old URL redirects automatically. Device settings are stored per
 web address, so each tablet re-enters its API URL and token once after the switch (and reinstalls the home-screen app).
 
-## Still to verify on real hardware
-- What the barcode on a **CMU ID card** encodes and whether it reads reliably. Any non-inventory code scanned at
-  the ID step is treated as the card. The tablets use Chrome's native detector, and other browsers use a
-  zxing-wasm polyfill loaded from jsDelivr.
-- `Apps Script` end to end (the demo backend mirrors its API but isn't the real thing).
+## Scanning
+Android Chrome uses its native barcode reader; other browsers (iPhone, desktop Linux) load a zxing-wasm
+polyfill from jsDelivr. A code held in view counts once; it must leave the view to be read again.
+
+## Easter egg
+Tap the mascot 7 times quickly for a two-rotor drone game: hold the left/right half of the screen (or ←/→,
+↑ for both) to power each rotor and fly to the items hanging in the air.

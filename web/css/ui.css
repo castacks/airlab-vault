@@ -25,10 +25,11 @@ body {
   font: 18px/1.35 var(--font);
   text-shadow: var(--glow);
   -webkit-tap-highlight-color: transparent;
-  user-select: none;
+  -webkit-user-select: none; user-select: none;
+  -webkit-touch-callout: none;
   overscroll-behavior: none;
 }
-input, textarea, select { user-select: text; }
+input, textarea, select { -webkit-user-select: text; user-select: text; }
 
 .crt {
   position: relative;
@@ -198,13 +199,16 @@ body.kiosk .crt { grid-template-rows: auto 1fr; }
 .pick-mark { font: 32px var(--font-big); padding: 0 8px; }
 
 /* ---- hidden drone game ---- */
-.game { position: absolute; inset: 0; z-index: 80; background: radial-gradient(ellipse at center, var(--bg-2), var(--bg) 75%); touch-action: none; }
+.game { position: absolute; inset: 0; z-index: 80; background: radial-gradient(ellipse at center, var(--bg-2), var(--bg) 75%); touch-action: none;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+.game * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .game canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .game-hud { position: absolute; top: 10px; left: 16px; right: 16px; display: flex; gap: 18px; align-items: center; font: 32px var(--font-big); pointer-events: none; }
 .game-hud .game-best { color: var(--fg-dim); }
 .game-exit { margin-left: auto; pointer-events: auto; }
 .game-msg { position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); font: 40px/1.1 var(--font-big); text-align: center; }
 .game-msg small { font-size: 24px; color: var(--fg-dim); }
+@media (pointer: coarse) { .game-keys { display: none; } }
 .game-hint { position: absolute; left: 0; right: 0; bottom: 18px; display: flex; justify-content: space-between; padding: 0 22px; color: var(--fg-dim); font-size: 14px; letter-spacing: .1em; pointer-events: none; }
 
 /* ---- idle countdown ---- */

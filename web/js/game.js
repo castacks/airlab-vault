@@ -1,4 +1,4 @@
-// Hidden minigame (tap the mascot 7 times): fly a two-rotor drone and catch inventory falling from above.
+// Hidden minigame (tap the mascot 7 times): fly a two-rotor drone to grab inventory hanging in the air.
 // Hold the left or right half of the screen (or ← / →) to power that rotor. Physics is a planar
 // birotor: each rotor pushes along the body's up axis, uneven thrust rotates it, gravity pulls down.
 
@@ -9,8 +9,12 @@ const ANG_ACCEL = 12;          // rad/s² with one rotor full and the other off:
 const MOTOR_TAU = 0.06;        // s, rotor spin-up / spin-down
 const DRAG = 0.35;             // linear damping, 1/s
 const ANG_DRAG = 2.2;          // angular damping, 1/s
-const CRASH_SPEED = 380;       // px/s vertical speed that breaks it on landing
-const ITEM = 46;               // falling item box size, px
+const CRASH_SPEED = 650;       // px/s vertical speed that breaks the landing gear
+const BOUNCE_SPEED = 300;      // px/s above which a landing bounces instead of settling
+const MAX_LAND_TILT = 0.9;     // rad (~52°): more than this on touchdown tips it over
+const ITEM = 46;               // item box size, px
+const ITEM_LIFE = 9;           // s before an uncollected item fades and moves
+const MAX_ITEMS = 3;
 const BEST_KEY = 'airlab.game.best';
 
 export function startGame({ items = [], beep = () => {}, onExit = () => {} } = {}) {
@@ -21,7 +25,7 @@ export function startGame({ items = [], beep = () => {}, onExit = () => {} } = {
     <div class="game-hud"><span class="game-score">0</span><span class="game-best"></span>
       <button class="game-exit small ghost" aria-label="Exit">&#x2715;&#xFE0E;</button></div>
     <div class="game-msg"></div>
-    <div class="game-hint"><span>◀ LEFT ROTOR</span><span>RIGHT ROTOR ▶</span></div>`;
+    <div class="game-hint"><span>&#9664;&#xFE0E; LEFT ROTOR</span><span class="game-keys">KEYS: &#8592; &#8593; &#8594;</span><span>RIGHT ROTOR &#9654;&#xFE0E;</span></div>`;
   document.querySelector('.crt').append(root);
   const canvas = root.querySelector('canvas');
   const ctx = canvas.getContext('2d');
@@ -42,9 +46,9 @@ export function startGame({ items = [], beep = () => {}, onExit = () => {} } = {
   function reset() {
     state = {
       x: W / 2, y: H - 40, vx: 0, vy: 0, th: 0, w: 0, tl: 0, tr: 0,
-      items: [], spawnIn: 1.2, t: 0, score: 0, over: false, landed: true, flash: '', flashT: 0,
+      items: [], spawnIn: 0.8, t: 0, score: 0, over: false, landed: true, flash: '', flashT: 0, life: ITEM_LIFE,
     };
-    root.querySelector('.game-msg').textContent = 'HOLD BOTH SIDES TO TAKE OFF';
+    root.querySelector('.game-msg').textContent = matchMedia('(pointer: fine)').matches ? 'HOLD ↑ (OR ← + →) TO TAKE OFF' : 'HOLD BOTH SIDES TO TAKE OFF';
     hud();
   }
 
@@ -53,12 +57,18 @@ export function startGame({ items = [], beep = () => {}, onExit = () => {} } = {
     root.querySelector('.game-best').textContent = best ? `BEST ${best}` : '';
   }
 
+  /** Items hang still in the air (never near the floor or the drone), so you have to fly to them. */
   function spawn() {
     const p = pics.length ? pics[Math.floor(Math.random() * pics.length)] : null;
     const name = p?.name || names[Math.floor(Math.random() * names.length)] || 'GEAR';
-    const speed = 90 + Math.min(220, state.t * 6) + Math.random() * 60;
-    state.items.push({ x: ITEM + Math.random() * (W - 2 * ITEM), y: -ITEM, vy: speed, rot: (Math.random() - .5) * 2, a: 0, p, name });
-    state.spawnIn = Math.max(0.45, 1.4 - state.t * 0.02) * (0.7 + Math.random() * 0.6);
+    let x, y, tries = 0;
+    do {
+      x = ITEM + Math.random() * (W - 2 * ITEM);
+      y = H * 0.12 + Math.random() * H * 0.5;
+    } while (++tries < 20 && (Math.hypot(x - state.x, y - state.y) < 160 || state.items.some(o => Math.hypot(o.x - x, o.y - y) < ITEM * 2)));
+    state.items.push({ x, y, age: 0, phase: Math.random() * 6, p, name });
+    // items come a little faster and live a little shorter as the run goes on
+    state.spawnIn = Math.max(0.6, 1.6 - state.t * 0.01);
   }
 
   function step(dt) {
@@ -84,28 +94,32 @@ export function startGame({ items = [], beep = () => {}, onExit = () => {} } = {
     // ground: gentle and upright = landed, otherwise crashed
     const floor = H - 40;
     if (s.y >= floor) {
-      const upright = Math.abs(Math.atan2(Math.sin(s.th), Math.cos(s.th))) < 0.5;
-      if (s.vy > CRASH_SPEED || !upright) return crash();
-      s.y = floor; s.vy = 0; s.vx *= 0.8; s.w *= 0.5; s.th *= 0.8;
-      s.landed = true;
+      const tilt = Math.atan2(Math.sin(s.th), Math.cos(s.th));
+      if (s.vy > CRASH_SPEED || Math.abs(tilt) > MAX_LAND_TILT) return crash();
+      s.y = floor;
+      // springy gear: hard touchdowns bounce, and a tilted touchdown rocks back upright on the feet
+      s.vy = s.vy > BOUNCE_SPEED ? -s.vy * 0.3 : 0;
+      s.th = tilt * 0.85; s.w = s.w * 0.4 - tilt * 6 * dt; s.vx *= 0.8;
+      if (s.vy === 0 && !s.landed) beep(330, 40, 'triangle');
+      s.landed = s.vy === 0;
     } else if (s.landed && s.y < floor - 4) {
       s.landed = false;
       root.querySelector('.game-msg').textContent = '';
     }
 
-    if (!s.landed || s.t > 2) {
-      s.spawnIn -= dt;
-      if (s.spawnIn <= 0) spawn();
-    }
+    s.spawnIn -= dt;
+    if (s.spawnIn <= 0 && s.items.length < MAX_ITEMS) spawn();
+    const life = Math.max(5, ITEM_LIFE - s.t * 0.03);
     for (const it of s.items) {
-      it.y += it.vy * dt; it.a += it.rot * dt;
+      it.age += dt;
       if (!it.got && Math.hypot(it.x - s.x, it.y - s.y) < ITEM / 2 + 26) {
         it.got = true; s.score++; hud();
         s.flash = it.name; s.flashT = 1.2;
         beep(1046, 60); setTimeout(() => beep(1568, 80), 60);
       }
     }
-    s.items = s.items.filter(it => !it.got && it.y < H + ITEM);
+    s.items = s.items.filter(it => !it.got && it.age < life);
+    s.life = life;
     s.flashT = Math.max(0, s.flashT - dt);
   }
 
@@ -157,8 +171,12 @@ export function startGame({ items = [], beep = () => {}, onExit = () => {} } = {
     ctx.beginPath(); ctx.ellipse(s.x, H - 12, 30 * Math.max(0.4, 1 - alt / H), 4, 0, 0, Math.PI * 2); ctx.fill();
     ctx.globalAlpha = 1;
     for (const it of s.items) {
-      ctx.save(); ctx.translate(it.x, it.y); ctx.rotate(it.a);
+      const left = 1 - it.age / (s.life || ITEM_LIFE);
+      ctx.save(); ctx.translate(it.x, it.y + Math.sin(it.age * 2 + it.phase) * 3);
+      ctx.globalAlpha = Math.min(1, it.age * 4, left * 4);
       ctx.strokeStyle = color; ctx.lineWidth = 2;
+      // time-left ring
+      ctx.beginPath(); ctx.arc(0, 0, ITEM * 0.78, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * left); ctx.stroke();
       if (it.p?.im.complete && it.p.im.naturalWidth) {
         ctx.filter = 'grayscale(1) sepia(1) hue-rotate(70deg) saturate(3)';
         ctx.drawImage(it.p.im, -ITEM / 2, -ITEM / 2, ITEM, ITEM);
@@ -168,6 +186,7 @@ export function startGame({ items = [], beep = () => {}, onExit = () => {} } = {
         ctx.fillText(String(it.name).slice(0, 8).toUpperCase(), 0, 4);
       }
       ctx.strokeRect(-ITEM / 2, -ITEM / 2, ITEM, ITEM);
+      ctx.globalAlpha = 1;
       ctx.restore();
     }
     drawDrone(s);
@@ -193,13 +212,16 @@ export function startGame({ items = [], beep = () => {}, onExit = () => {} } = {
     (e.clientX < W / 2 ? held.l : held.r).add(e.pointerId);
   }
   function release(e) { held.l.delete(e.pointerId); held.r.delete(e.pointerId); }
+  // ← / A = left rotor, → / D = right rotor, ↑ / W / Space = both. Each key holds its own claim on a rotor.
+  const KEYS = { arrowleft: ['l'], a: ['l'], arrowright: ['r'], d: ['r'], arrowup: ['l', 'r'], w: ['l', 'r'], ' ': ['l', 'r'] };
   function key(e, down) {
-    const side = { ArrowLeft: 'l', a: 'l', ArrowRight: 'r', d: 'r' }[e.key];
-    if (e.key === 'Escape' && down) { exit(); return; }
-    if (!side) return;
+    const k = e.key.toLowerCase();
+    if (k === 'escape' && down) { exit(); return; }
+    const sides = KEYS[k];
+    if (!sides) return;
     e.preventDefault();
-    if (down && state.over) { reset(); return; }
-    held[side][down ? 'add' : 'delete']('key');
+    if (down && !e.repeat && state.over) { reset(); return; }
+    for (const side of sides) held[side][down ? 'add' : 'delete'](`key:${k}`);
   }
   const kd = (e) => key(e, true), ku = (e) => key(e, false);
 
@@ -212,6 +234,11 @@ export function startGame({ items = [], beep = () => {}, onExit = () => {} } = {
     onExit();
   }
 
+  const block = (e) => e.preventDefault();
+  root.addEventListener('touchstart', (e) => { if (!e.target.closest('.game-exit')) e.preventDefault(); }, { passive: false });
+  root.addEventListener('touchmove', block, { passive: false });
+  root.addEventListener('contextmenu', block);
+  root.addEventListener('selectstart', block);
   canvas.addEventListener('pointerdown', press);
   root.querySelector('.game-msg').addEventListener('pointerdown', press);
   addEventListener('pointerup', release);
@@ -223,5 +250,5 @@ export function startGame({ items = [], beep = () => {}, onExit = () => {} } = {
   resize();
   reset();
   raf = requestAnimationFrame((t) => { last = t; frame(t); });
-  return { exit };
+  return { exit, get state() { return state; } };
 }
