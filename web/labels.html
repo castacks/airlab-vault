@@ -55,6 +55,8 @@ const params = new URLSearchParams(location.search);
 const $ = (s) => document.querySelector(s);
 $('#serials').value = params.get('s') || '';
 $('#kind').value = params.get('kind') || 'qr';
+if (params.get('w')) $('#w').value = params.get('w');
+if (params.get('h')) $('#h').value = params.get('h');
 const catalog = (await kv.get('catalog')) || { items: [] };
 
 function qrSvg(text) {

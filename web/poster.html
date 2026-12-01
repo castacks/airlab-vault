@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vault Poster</title>
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+  <style>
+    @page { size: letter; margin: 0.6in; }
+    body { margin: 0; font: 18px system-ui, sans-serif; color: #111; background: #fff; }
+    .sheet { max-width: 7.3in; margin: 0 auto; padding: 24px; text-align: center; }
+    h1 { font: 800 54px/1 system-ui, sans-serif; letter-spacing: .02em; margin: 0 0 6px; }
+    .sub { font-size: 22px; color: #444; margin: 0 0 24px; }
+    #qr svg { width: 4.6in; height: 4.6in; display: block; margin: 0 auto; }
+    .url { font: 700 30px ui-monospace, monospace; margin: 18px 0 24px; word-break: break-all; }
+    ol { text-align: left; display: inline-block; font-size: 20px; line-height: 1.6; margin: 0; }
+    .foot { margin-top: 24px; color: #666; font-size: 15px; }
+    @media print { .noprint { display: none; } }
+  </style>
+</head>
+<body>
+  <div class="sheet">
+    <h1>AIRLAB VAULT</h1>
+    <p class="sub">Taking or returning something? Log it here.</p>
+    <div id="qr"></div>
+    <div class="url" id="url"></div>
+    <ol>
+      <li>Scan the QR code with your phone camera.</li>
+      <li>Tap <b>CHECK OUT</b> or <b>CHECK IN</b>.</li>
+      <li>Scan your CMU ID (or type your Andrew ID), then each item's <b>AL-</b> label.</li>
+    </ol>
+    <p class="foot">Something without a label? INV → + ADD ITEM.</p>
+    <p class="noprint"><button onclick="print()">Print</button></p>
+  </div>
+<script>
+  const url = new URL('./', location.href).href.replace(/\/$/, '');
+  const qr = qrcode(0, 'M');
+  qr.addData(url);
+  qr.make();
+  document.getElementById('qr').innerHTML = qr.createSvgTag({ cellSize: 8, margin: 2, scalable: true });
+  document.getElementById('url').textContent = url.replace(/^https?:\/\//, '');
+</script>
+</body>
+</html>

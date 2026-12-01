@@ -1,7 +1,7 @@
-// Offline shell: app files are served cache-first and refreshed in the background.
+// Offline shell: network first (so updates show up on the next load), cache when offline.
 // API calls (script.google.com) are never cached here; the app's outbox handles them.
-const CACHE = 'vault-v1';
-const SHELL = ['./', 'index.html', 'labels.html', 'css/ui.css', 'js/app.js', 'js/api.js', 'js/scanner.js',
+const CACHE = 'vault-v2';
+const SHELL = ['./', 'index.html', 'labels.html', 'poster.html', 'css/ui.css', 'js/app.js', 'js/api.js', 'js/scanner.js',
                'js/queue.js', 'js/mascot.js', 'js/store.js', 'manifest.webmanifest', 'icons/icon.svg'];
 const CDN = /^https:\/\/(cdn\.jsdelivr\.net|fonts\.googleapis\.com|fonts\.gstatic\.com)\//;
 
@@ -21,11 +21,14 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(request.url);
   if (url.origin !== location.origin && !CDN.test(request.url)) return;
   e.respondWith(caches.open(CACHE).then(async cache => {
-    const hit = await cache.match(request, { ignoreSearch: url.origin === location.origin });
-    const net = fetch(request).then(res => {
+    try {
+      const res = await fetch(request);
       if (res.ok || res.type === 'opaque') cache.put(request, res.clone());
       return res;
-    }).catch(() => hit);
-    return hit || net;
+    } catch (err) {
+      const hit = await cache.match(request, { ignoreSearch: url.origin === location.origin });
+      if (hit) return hit;
+      throw err;
+    }
   }));
 });
