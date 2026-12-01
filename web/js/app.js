@@ -189,10 +189,13 @@ function fillLocationSelects() {
 
 // ------------------------------------------------------------------ checkout / checkin flow
 
-function startFlow(type) {
+// Flow types: OUT / IN move items; MINE shows what someone has out; FIND looks items up by scanning.
+const FLOW_TITLES = { OUT: 'CHECK OUT', IN: 'RETURN', MINE: 'MY ITEMS', FIND: 'FIND ITEM' };
+
+function startFlow(type, preset = {}) {
   sfx.click();
-  const needId = type === 'OUT' || settings.requireIdForCheckin;
-  flow = { type, step: needId ? 'id' : 'items', card: '', andrewId: '', person: null, forId: '', note: '', cart: [] };
+  const needId = type === 'OUT' || type === 'MINE' || (type === 'IN' && settings.requireIdForCheckin);
+  flow = { type, step: needId ? 'id' : 'items', card: '', andrewId: '', person: null, forId: '', note: '', cart: [], ...preset };
   showView('flow');
   renderFlow();
   startCamera();
@@ -220,16 +223,19 @@ function stopCamera() {
 
 function renderFlow() {
   const f = flow;
-  const verb = f.type === 'OUT' ? 'CHECK OUT' : 'CHECK IN';
-  $('#flow-title').textContent = `${verb} @ ${locationLabel(settings.location).toUpperCase()}`;
+  const moving = f.type === 'OUT' || f.type === 'IN';
+  $('#flow-title').textContent = `${FLOW_TITLES[f.type]} @ ${locationLabel(settings.location).toUpperCase()}`;
+  $('.steps').hidden = !moving;
+  $('.extras').hidden = !moving || f.step !== 'items';
+  $('#btn-confirm').hidden = !moving;
+  $('#cart').hidden = f.type === 'MINE';
   const order = ['id', 'items', 'done'];
   $$('.steps span').forEach(s => {
     const i = order.indexOf(s.dataset.step), cur = order.indexOf(f.step);
     s.className = i === cur ? 'on' : i < cur ? 'done' : '';
   });
-  $('#scan-prompt').textContent = f.step === 'id'
-    ? '> SCAN YOUR CMU ID CARD BARCODE'
-    : f.type === 'OUT' ? '> SCAN ITEMS TO TAKE' : '> SCAN ITEMS TO RETURN';
+  $('#scan-prompt').textContent = f.step === 'id' ? '> SCAN YOUR CMU ID CARD BARCODE'
+    : { OUT: '> SCAN ITEMS TO TAKE', IN: '> SCAN ITEMS TO RETURN', FIND: '> SCAN ANY AL- LABEL' }[f.type];
   $('#btn-type').textContent = f.step === 'id' ? 'TYPE ANDREW ID' : 'TYPE CODE';
   $('#btn-skip-id').hidden = !(f.step === 'id' && f.type === 'IN');
   const who = flowUser();
@@ -262,11 +268,17 @@ async function onScan(raw) {
   const vp = $('.viewport');
   vp.classList.remove('hit'); void vp.offsetWidth; vp.classList.add('hit');
 
-  if (!flow) return;
+  if (!flow || $('#modal').open) return;
   const hit = lookup(raw);
 
+  if (flow.type === 'FIND') {
+    if (hit?.item) { sfx.ok(); showItem(hit.serial); }
+    else { sfx.bad(); toast(hit ? `${hit.serial} IS NOT IN THE VAULT` : `NOT AN INVENTORY CODE: ${raw.slice(0, 24)}`, 'bad'); }
+    return;
+  }
+
   if (flow.step === 'id') {
-    if (hit) {
+    if (hit && flow.type !== 'MINE') {
       // Someone scanned an item first; keep it and still ask for the ID.
       addToCart(hit.serial);
       toast('ITEM ADDED — NOW SCAN YOUR ID', 'warn');
@@ -319,9 +331,15 @@ async function identify(card) {
        <input name="andrew" placeholder="andrew id" autocapitalize="none" autocomplete="off">`,
       [{ label: 'CANCEL', value: 'cancel' }, { label: 'OK', value: 'ok', primary: true }]);
     const id = (r.fields.andrew || '').toLowerCase().replace(/@.*/, '');
+    if (!flow) return;
     if (r.action !== 'ok' || !id) { flow.card = ''; renderFlow(); startCamera(); return; }
     flow.andrewId = id;
   }
+  identified();
+}
+
+function identified() {
+  if (flow.type === 'MINE') { showMine(flowUser()); return; }
   flow.step = 'items';
   dropRestricted();
   renderFlow();
@@ -344,7 +362,7 @@ async function addNote() {
   const r = await modal('NOTE', `<p class="dim">Saved with this checkout, e.g. "sharing with the drone team".</p>
     <textarea name="note" rows="3" maxlength="500">${esc(flow.note)}</textarea>`,
     [{ label: 'CANCEL', value: 'cancel' }, { label: 'SAVE', value: 'ok', primary: true }]);
-  if (r.action === 'ok') { flow.note = r.fields.note; renderFlow(); }
+  if (r.action === 'ok' && flow) { flow.note = r.fields.note; renderFlow(); }
 }
 
 async function checkoutFor() {
@@ -352,6 +370,7 @@ async function checkoutFor() {
   const r = await modal('CHECK OUT FOR', `<p class="dim">The items will be listed under this person; you are recorded as who did it.</p>
     <input name="andrew" placeholder="andrew id" autocapitalize="none" autocomplete="off" value="${esc(flow.forId)}">`,
     [{ label: 'CLEAR', value: 'clear' }, { label: 'OK', value: 'ok', primary: true }]);
+  if (!flow) return;
   if (r.action === 'clear') flow.forId = '';
   if (r.action === 'ok') flow.forId = r.fields.andrew.toLowerCase().replace(/@.*/, '');
   renderFlow();
@@ -359,16 +378,17 @@ async function checkoutFor() {
 
 async function typeCode() {
   bumpActivity();
+  if (!flow) return;
   if (flow.step === 'id') {
     const r = await modal('ANDREW ID', '<input name="andrew" placeholder="andrew id" autocapitalize="none" autocomplete="off">',
       [{ label: 'CANCEL', value: 'cancel' }, { label: 'OK', value: 'ok', primary: true }]);
     const id = (r.fields.andrew || '').toLowerCase().replace(/@.*/, '');
-    if (r.action === 'ok' && id) { flow.andrewId = id; flow.step = 'items'; dropRestricted(); renderFlow(); }
+    if (r.action === 'ok' && id && flow?.step === 'id') { flow.andrewId = id; identified(); }
     return;
   }
   const r = await modal('TYPE CODE', '<input name="code" placeholder="12 or AL-12" inputmode="numeric" autocomplete="off">',
     [{ label: 'CANCEL', value: 'cancel' }, { label: 'ADD', value: 'ok', primary: true }]);
-  if (r.action === 'ok' && r.fields.code) onScan(typedSerial(r.fields.code));
+  if (r.action === 'ok' && r.fields.code && flow) onScan(typedSerial(r.fields.code));
 }
 
 async function scanPhoto(file) {
@@ -444,6 +464,47 @@ function showReceipt(f, res) {
   }, 1000);
   loadCatalog();
 }
+
+/** Everything this person currently has checked out, plus their recent activity. */
+async function showMine(andrewId) {
+  flow = null;
+  scanner.stop();
+  showView('mine');
+  const id = andrewId.toLowerCase();
+  const mine = catalog.items.filter(i => i.status === 'out' && String(i.holder || '').toLowerCase() === id);
+  $('#mine-title').textContent = mine.length
+    ? `${id.toUpperCase()} HAS ${mine.length} ITEM${mine.length > 1 ? 'S' : ''} OUT`
+    : `${id.toUpperCase()} HAS NOTHING CHECKED OUT`;
+  $('#mine-list').innerHTML = mine.map(it => `<li>${thumbHtml(it)}<div><div class="name">${esc(it.name)}</div>
+    <div class="sub">${esc(it.serial)} · SINCE ${fmtTime(it.updated_at)}</div></div><span></span></li>`).join('');
+  $('#mine-list').hidden = !mine.length;
+  $('#btn-mine-return').hidden = !mine.length;
+  $('#btn-mine-return').onclick = () => startFlow('IN', { step: 'items', andrewId: id, cart: mine.map(i => i.serial) });
+  mascot.set(mine.length ? 'idle' : 'happy', 1500);
+  $('#mine-history').innerHTML = '<tr><td class="dim">LOADING…</td></tr>';
+  try {
+    const rows = (await api.log(200)).filter(m => m.andrew_id === id || m.for_andrew_id === id).slice(0, 15);
+    $('#mine-history').innerHTML = rows.map(m => `<tr><td>${fmtTime(m.timestamp)}</td><td>${esc(m.action)}</td>
+      <td>${esc(itemBySerial(m.serial)?.name || m.serial)}</td><td>${esc(locationLabel(m.kiosk_location))}</td></tr>`).join('')
+      || '<tr><td class="dim">NO ACTIVITY YET</td></tr>';
+  } catch {
+    $('#mine-history').innerHTML = '<tr><td class="dim">HISTORY UNAVAILABLE OFFLINE</td></tr>';
+  }
+}
+
+const TIPS = [
+  'HI! TAKING SOMETHING OR BRINGING IT BACK?',
+  'TAP ME FOR A BARREL ROLL!',
+  'NOT SURE WHO HAS IT? TRY FIND ITEM.',
+  'NO LABEL ON IT? ADD NEW ITEM.',
+  'LEAVE A NOTE WHEN YOU SHARE GEAR.',
+];
+let tip = 0;
+setInterval(() => {
+  if (!$('#view-home').classList.contains('active')) return;
+  tip = (tip + 1) % TIPS.length;
+  $('#greet').textContent = TIPS[tip];
+}, 8000);
 
 function goHome() {
   clearInterval(showReceipt.timer);
@@ -833,6 +894,9 @@ $('#btn-sync').addEventListener('click', async () => { await outbox.flush(); awa
 $('#btn-note').addEventListener('click', addNote);
 $('#btn-for').addEventListener('click', checkoutFor);
 $('#btn-add-item').addEventListener('click', () => openItem(null));
+$('#btn-home-add').addEventListener('click', () => openItem(null));
+$('#btn-mine-done').addEventListener('click', goHome);
+mascot.el.addEventListener('click', () => [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => beep(f, 60, 'triangle'), i * 70)));
 $('#form-item').addEventListener('submit', saveItem);
 $('#form-item').elements.serialNum.addEventListener('input', updateSerialPreview);
 $('#item-photo').addEventListener('change', (e) => { pickItemPhoto(e.target.files[0]); e.target.value = ''; });
