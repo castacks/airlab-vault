@@ -11,6 +11,17 @@ apps-script/   backend (Code.gs + appsscript.json), pasted into or pushed to a S
 ```
 
 ## Using it
+1. **Start:** scan your CMU ID or type your Andrew ID. You can scan items first; they wait for your ID.
+2. **Your list:** everything you have checked out, plus whatever you scan. Each row has a button per
+   place: **WITH ME** or a vault (**RIC**, **SQUIRREL HILL**). Scanning an item toggles it between you and this
+   kiosk's vault. **ADD FROM LIST** browses everything. An unregistered `AL-` label offers to register it.
+3. **CONFIRM** applies every change at once (one checkout, plus one return per vault). Add a note, or (staff)
+   check out for someone else, before confirming.
+4. After 3 minutes idle, a 30-second "still there?" countdown returns to the start screen.
+
+**Kiosk mode** (SYS → KIOSK, on by default when installed to the home screen) hides the tab bar.
+Hold the title for 1.5 s to reach SYS.
+
 Open **https://theairlab.org/airlab-vault/** (or scan the wall poster, `poster.html`).
 Any device works. Devices without a token from the `Kiosks` tab are logged as `unregistered:<device id>`.
 To require tokens, run `requireRegisteredDevices()` in the script editor; `allowAnyDevice()` undoes it.
