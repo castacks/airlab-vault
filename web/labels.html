@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vault Labels</title>
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+  <style>
+    :root { --w: 1.25in; --h: 0.75in; }
+    body { font: 14px system-ui, sans-serif; margin: 16px; color: #111; background: #fff; }
+    .controls { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; margin-bottom: 16px; }
+    .controls label { display: grid; gap: 2px; font-size: 12px; color: #555; }
+    .controls input, .controls select { font: inherit; padding: 6px; }
+    .sheet { display: flex; flex-wrap: wrap; gap: 8px; }
+    .label {
+      width: var(--w); height: var(--h); border: 1px dashed #bbb; padding: 3px;
+      display: flex; gap: 4px; align-items: center; overflow: hidden; break-inside: avoid;
+    }
+    .label .code { height: 100%; flex: none; display: flex; align-items: center; }
+    .label .code svg, .label .code img { height: 100%; width: auto; display: block; }
+    .label.bar { flex-direction: column; gap: 0; }
+    .label.bar .code { height: 62%; width: 100%; justify-content: center; }
+    .label .txt { min-width: 0; flex: 1; line-height: 1.1; }
+    .label .serial { font: 700 9.5px ui-monospace, monospace; letter-spacing: 0; white-space: nowrap; }
+    .label .name { font-size: 9px; color: #333; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+    .label .brand { font-size: 7px; color: #666; text-transform: uppercase; letter-spacing: .1em; }
+    @media print {
+      .controls { display: none; }
+      body { margin: 0; }
+      .sheet { gap: 0; }
+      .label { border: 0; page-break-after: always; }
+      @page { size: var(--w) var(--h); margin: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="controls">
+    <label>Serials <input id="serials" size="40" placeholder="blank = all items in kiosk catalog"></label>
+    <label>Kind <select id="kind"><option value="qr">QR</option><option value="code128">Code 128 barcode</option></select></label>
+    <label>Width (in) <input id="w" type="number" step="0.05" value="1.25" style="width:6em"></label>
+    <label>Height (in) <input id="h" type="number" step="0.05" value="0.75" style="width:6em"></label>
+    <label><span><input id="names" type="checkbox" checked> item names</span></label>
+    <button id="render">Render</button>
+    <button onclick="print()">Print</button>
+    <span style="color:#666">QR holds only the serial, e.g. AL-00000001 (alphanumeric mode, version 1 = 21×21 modules).</span>
+  </div>
+  <div id="sheet" class="sheet"></div>
+
+<script type="module">
+import { kv } from './js/store.js';
+import { normalizeSerial, typedSerial } from './js/scanner.js';
+
+const params = new URLSearchParams(location.search);
+const $ = (s) => document.querySelector(s);
+$('#serials').value = params.get('s') || '';
+$('#kind').value = params.get('kind') || 'qr';
+const catalog = (await kv.get('catalog')) || { items: [] };
+
+function qrSvg(text) {
+  const qr = qrcode(0, 'M');
+  qr.addData(text, 'Alphanumeric');
+  qr.make();
+  return qr.createSvgTag({ cellSize: 4, margin: 1, scalable: true });
+}
+
+function barSvg(text) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  JsBarcode(svg, text, { format: 'CODE128', displayValue: false, margin: 0, height: 40, width: 1.6 });
+  return svg.outerHTML;
+}
+
+function render() {
+  document.documentElement.style.setProperty('--w', `${$('#w').value}in`);
+  document.documentElement.style.setProperty('--h', `${$('#h').value}in`);
+  const wanted = $('#serials').value.split(/[\s,]+/).map(s => normalizeSerial(typedSerial(s))).filter(Boolean);
+  const serials = wanted.length ? wanted : catalog.items.map(i => String(i.serial).toUpperCase());
+  const kind = $('#kind').value;
+  const names = $('#names').checked;
+  $('#sheet').innerHTML = serials.map(s => {
+    const it = catalog.items.find(i => String(i.serial).toUpperCase() === s);
+    const name = names && it ? `<div class="name">${it.name.replace(/</g, '&lt;')}</div>` : '';
+    return kind === 'qr'
+      ? `<div class="label"><div class="code">${qrSvg(s)}</div>
+           <div class="txt"><div class="brand">AirLab Vault</div><div class="serial">${s}</div>${name}</div></div>`
+      : `<div class="label bar"><div class="code">${barSvg(s)}</div><div class="serial">${s}</div>${name}</div>`;
+  }).join('');
+}
+
+$('#render').addEventListener('click', render);
+render();
+</script>
+</body>
+</html>
