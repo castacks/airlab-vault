@@ -10,12 +10,12 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=VT323&family=Share+Tech+Mono&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/ui.css">
+  <link rel="stylesheet" href="css/ui.css?v=6">
 </head>
 <body>
 <div class="crt">
   <header class="topbar">
-    <div class="brand">AIRLAB VAULT <span class="dim">INV-OS v1</span></div>
+    <div class="brand" id="brand">AIRLAB VAULT</div>
     <div class="status">
       <span id="demo-badge" class="badge warn" hidden>DEMO MODE</span>
       <span id="sync-badge" class="badge" hidden></span>
@@ -25,122 +25,95 @@
   </header>
 
   <main>
-    <!-- HOME -->
+    <!-- HOME: scan or type an Andrew ID to start a session -->
     <section id="view-home" class="view active">
       <div class="home">
-        <div class="home-hero">
-          <div class="bubble" id="greet">HI! TAKING SOMETHING OR BRINGING IT BACK?</div>
-          <div id="mascot" class="mascot"></div>
-        </div>
-        <div class="home-main">
-          <h1 class="welcome">WELCOME TO THE <span>VAULT</span></h1>
-          <div class="tiles">
-            <button class="tile tile-out" data-go="OUT">
-              <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M8 14h4l5 20h20l5-14H15"/><circle cx="20" cy="40" r="3"/><circle cx="34" cy="40" r="3"/><path d="M28 6v14m-6-6 6 6 6-6"/></svg>
-              <b>CHECK OUT</b><small>Take items from the lab</small>
-            </button>
-            <button class="tile tile-in" data-go="IN">
-              <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M8 14h4l5 20h20l5-14H15"/><circle cx="20" cy="40" r="3"/><circle cx="34" cy="40" r="3"/><path d="M28 20V6m-6 6 6-6 6 6"/></svg>
-              <b>RETURN</b><small>Bring items back</small>
-            </button>
-            <button class="tile" data-go="MINE">
-              <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="10" width="36" height="28" rx="4"/><circle cx="18" cy="22" r="5"/><path d="M10 34c2-5 14-5 16 0M30 20h8M30 27h6"/></svg>
-              <b>MY ITEMS</b><small>What do I have out?</small>
-            </button>
-            <button class="tile" data-go="FIND">
-              <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="20" cy="20" r="12"/><path d="M29 29l11 11"/></svg>
-              <b>FIND ITEM</b><small>Scan or search: who has it?</small>
-            </button>
-            <button class="tile tile-wide" id="btn-home-add">
-              <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 10v28M10 24h28"/></svg>
-              <b>ADD NEW ITEM</b><small>Something without an AL- label</small>
-            </button>
-          </div>
-          <ol class="howto">
-            <li><span>1</span> SCAN YOUR CMU ID<br><em>or type your Andrew ID</em></li>
-            <li><span>2</span> SCAN EACH ITEM'S<br><em>AL- label</em></li>
-            <li><span>3</span> TAP CONFIRM<br><em>that's it</em></li>
-          </ol>
-        </div>
-      </div>
-    </section>
-
-    <!-- FLOW (checkout / checkin) -->
-    <section id="view-flow" class="view">
-      <div class="steps">
-        <span data-step="id">1 · IDENTIFY</span>
-        <span data-step="items">2 · SCAN ITEMS</span>
-        <span data-step="done">3 · CONFIRM</span>
-      </div>
-      <h2 id="flow-title" class="flow-title"></h2>
-      <div class="flow">
-        <div class="scanbox">
+        <div class="scanbox home-scan">
           <div class="viewport">
             <video id="video" muted playsinline></video>
             <div class="reticle"></div>
-            <div id="cam-off" class="cam-off">CAMERA OFF</div>
+            <div id="cam-off" class="cam-off"><button id="btn-cam-start" class="small">TAP TO START CAMERA</button></div>
           </div>
           <div class="scan-tools">
-            <button id="btn-cam" class="small">CAMERA</button>
-            <label class="small button">PHOTO
-              <input id="file-scan" type="file" accept="image/*" hidden>
-            </label>
+            <label class="small button">PHOTO<input id="file-scan" type="file" accept="image/*" hidden></label>
             <button id="btn-type" class="small">TYPE CODE</button>
           </div>
-          <p id="scan-prompt" class="prompt"></p>
         </div>
-        <div class="side">
-          <div id="who" class="who"></div>
-          <div class="row extras">
-            <button id="btn-note" class="small ghost">+ NOTE</button>
-            <button id="btn-for" class="small ghost" hidden>FOR SOMEONE ELSE</button>
+        <div class="home-side">
+          <div class="home-hero">
+            <div id="mascot" class="mascot"></div>
+            <div class="bubble" id="greet">HI! SCAN YOUR CMU ID TO START.</div>
           </div>
-          <p id="flow-extra" class="dim"></p>
-          <ul id="cart" class="cart"></ul>
-          <div class="flow-actions">
-            <button id="btn-cancel" class="small ghost">CANCEL</button>
-            <button id="btn-skip-id" class="small ghost" hidden>SKIP ID</button>
-            <button id="btn-confirm" class="small primary" disabled>CONFIRM</button>
+          <h1 class="welcome">SCAN YOUR <span>CMU ID</span></h1>
+          <p class="dim">or type your Andrew ID</p>
+          <form id="form-login" class="row login" autocomplete="off">
+            <input id="login-id" placeholder="andrew id" autocapitalize="none" autocorrect="off" spellcheck="false">
+            <button class="small primary">GO <svg class="ico" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 1 L9 5 L2 9 Z" fill="currentColor"/></svg></button>
+          </form>
+          <div id="held" class="held" hidden></div>
+          <div class="vaults" id="vaults"></div>
+          <div class="home-links full-only">
+            <button class="small ghost" data-view-go="inv">BROWSE INVENTORY</button>
+            <button class="small ghost" id="btn-home-add">ADD NEW ITEM</button>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- RECEIPT -->
-    <section id="view-receipt" class="view">
+    <!-- SESSION: one list for checking out and returning -->
+    <section id="view-session" class="view">
+      <div class="session">
+        <div class="session-scan">
+          <div class="viewport-slot" id="session-cam-slot"></div>
+          <p class="prompt">&gt; SCAN ITEMS TO ADD THEM</p>
+          <div class="scan-tools session-tools">
+            <button id="btn-pick" class="small">ADD FROM LIST</button>
+            <button id="btn-new-item" class="small ghost">NEW ITEM</button>
+          </div>
+        </div>
+        <div class="session-main">
+          <div class="session-head">
+            <div>
+              <div class="who-big" id="who"></div>
+              <div class="dim" id="session-sub"></div>
+            </div>
+            <div class="head-actions">
+              <button id="btn-note" class="small ghost">+ NOTE</button>
+              <button id="btn-for" class="small ghost" hidden>FOR SOMEONE ELSE</button>
+              <button id="btn-logout" class="small ghost">&#x2715;&#xFE0E; EXIT</button>
+            </div>
+          </div>
+          <div class="legend dim">TAP WHERE EACH ITEM SHOULD BE:</div>
+          <ul id="list" class="list"></ul>
+          <p id="session-extra" class="dim"></p>
+          <button id="btn-confirm" class="big primary" disabled>NO CHANGES</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- DONE -->
+    <section id="view-done" class="view">
       <div class="receipt">
-        <div id="mascot-receipt" class="mascot small-mascot"></div>
+        <div id="mascot-done" class="mascot small-mascot"></div>
         <div>
-          <h2 id="receipt-title"></h2>
-          <ul id="receipt-list" class="cart"></ul>
-          <p id="receipt-warn" class="warn-text"></p>
+          <h2 id="done-title"></h2>
+          <ul id="done-list" class="list compact"></ul>
+          <p id="done-warn" class="warn-text"></p>
           <button id="btn-done" class="big">DONE</button>
-          <p class="dim">Returning to start in <span id="receipt-count">10</span>s…</p>
+          <p class="dim">Back to start in <span id="done-count">10</span>s…</p>
         </div>
       </div>
-    </section>
-
-    <!-- MY ITEMS -->
-    <section id="view-mine" class="view">
-      <h2 id="mine-title"></h2>
-      <ul id="mine-list" class="cart mine-list"></ul>
-      <div class="row">
-        <button id="btn-mine-return" class="small primary">RETURN THESE</button>
-        <button id="btn-mine-done" class="small ghost">DONE</button>
-      </div>
-      <h3 class="dim">RECENT ACTIVITY</h3>
-      <table class="log"><tbody id="mine-history"></tbody></table>
     </section>
 
     <!-- INVENTORY -->
     <section id="view-inv" class="view">
       <div class="inv-head">
         <input id="inv-search" type="search" placeholder="SEARCH NAME / SERIAL / HOLDER" autocomplete="off">
-        <button id="btn-add-item" class="small primary">+ ADD ITEM</button>
         <select id="inv-filter">
-          <option value="">ALL</option><option value="in">IN</option><option value="out">OUT</option>
+          <option value="">ALL</option><option value="out">CHECKED OUT</option>
           <option value="retired">RETIRED</option>
         </select>
+        <button id="btn-add-item" class="small primary">+ ADD ITEM</button>
       </div>
       <ul id="inv-list" class="inv-list"></ul>
     </section>
@@ -161,7 +134,7 @@
         <label>DESCRIPTION <textarea name="description" rows="2"></textarea></label>
         <div class="row">
           <label>CATEGORY <input name="category" list="cat-list"></label>
-          <label>LOCATION <select name="home_location"></select></label>
+          <label>VAULT <select name="home_location"></select></label>
         </div>
         <div class="row">
           <label>GROUPS <input name="groups" list="grp-list" placeholder="blank = anyone (e.g. pilots, staff)" autocapitalize="none"></label>
@@ -199,6 +172,7 @@
         <p class="dim">Enter admin PIN</p>
         <input id="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="12">
         <button id="btn-unlock" class="small primary">UNLOCK</button>
+        <button id="btn-sys-back" class="small ghost">BACK</button>
         <p id="pin-msg" class="warn-text"></p>
       </div>
       <div id="sys-open" hidden>
@@ -206,17 +180,18 @@
           <button data-sub="settings" class="active">KIOSK</button>
           <button data-sub="groups">GROUPS</button>
           <button data-sub="labels">LABELS</button>
+          <button id="btn-sys-inv" class="ghost">INVENTORY</button>
           <button id="btn-lock" class="ghost">LOCK</button>
         </div>
 
         <form id="form-settings" class="subpanel active panel" data-sub-panel="settings">
-          <label>LOCATION <select name="location"></select></label>
-          <label>ADD LOCATION <span class="row"><input id="new-loc" placeholder="e.g. NSH B-Level Cage"><button type="button" id="btn-add-loc" class="small">ADD</button></span></label>
+          <label>THIS KIOSK'S VAULT <select name="location"></select></label>
+          <label>ADD VAULT / LOCATION <span class="row"><input id="new-loc" placeholder="e.g. RIC"><button type="button" id="btn-add-loc" class="small">ADD</button></span></label>
+          <label class="check"><input type="checkbox" name="kioskMode"> KIOSK MODE (simplified; long-press the title for SYS)</label>
+          <label class="check"><input type="checkbox" name="sound"> SOUND</label>
           <label>DEVICE ID <input name="deviceId" readonly></label>
           <label>KIOSK TOKEN <input name="token" placeholder="optional: from the Kiosks tab"></label>
           <label>API URL <input name="apiUrl" placeholder="blank = AirLab server · type demo for offline demo"></label>
-          <label class="check"><input type="checkbox" name="requireIdForCheckin"> REQUIRE ID FOR CHECK IN</label>
-          <label class="check"><input type="checkbox" name="sound"> SOUND</label>
           <div class="row">
             <button class="small primary">SAVE</button>
             <button type="button" id="btn-fullscreen" class="small">FULLSCREEN</button>
@@ -224,7 +199,6 @@
           </div>
           <p id="settings-msg" class="dim"></p>
         </form>
-
 
         <div class="subpanel panel" data-sub-panel="groups">
           <p class="dim">Items with a GROUPS value can only be checked out by members of those groups.
@@ -235,7 +209,6 @@
             <button type="button" id="btn-grp-add" class="small primary">ADD</button>
           </div>
           <div id="grp-table"></div>
-          <datalist id="grp-list"></datalist>
         </div>
 
         <div class="subpanel panel" data-sub-panel="labels">
@@ -250,12 +223,14 @@
     </section>
   </main>
 
-  <nav class="tabs">
+  <nav class="tabs full-only">
     <button data-view="home" class="active">HOME</button>
     <button data-view="inv">INV</button>
     <button data-view="log">LOG</button>
     <button data-view="sys">SYS</button>
   </nav>
+
+  <datalist id="grp-list"></datalist>
 
   <!-- modal -->
   <dialog id="modal">
@@ -265,8 +240,17 @@
       <div class="row end" id="modal-actions"></div>
     </form>
   </dialog>
+
+  <!-- idle warning -->
+  <div id="idle" class="idle" hidden>
+    <div class="idle-box">
+      <h2>STILL THERE?</h2>
+      <p>Returning to the start screen in <b id="idle-count">30</b>s.<br><span class="dim">Unsaved changes will be dropped.</span></p>
+      <button id="btn-idle-stay" class="big primary">I'M STILL HERE</button>
+    </div>
+  </div>
   <div id="toast" class="toast"></div>
 </div>
-<script type="module" src="js/app.js"></script>
+<script type="module" src="js/app.js?v=6"></script>
 </body>
 </html>

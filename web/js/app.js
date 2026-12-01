@@ -8,36 +8,48 @@ import { kv } from './store.js';
 
 const SETTINGS_KEY = 'airlab.kiosk.settings';
 // apiUrl: blank = the AirLab server, 'demo' = local-only demo data. token: optional, from the Kiosks tab.
-const DEFAULTS = { apiUrl: '', token: '', deviceId: '', location: '', requireIdForCheckin: false, sound: true };
+const DEFAULTS = { apiUrl: '', token: '', deviceId: '', location: '', kioskMode: false, sound: true };
 const ITEM_FIELDS = ['name', 'description', 'category', 'home_location', 'alt_code', 'groups'];
-const FLOW_IDLE_MS = 60_000;
-const SLEEP_MS = 3 * 60_000;
-const RECEIPT_SECS = 10;
+// inactivity before the "still there?" countdown (?idle=<seconds> shortens it for testing)
+const IDLE_MS = (Number(new URLSearchParams(location.search).get('idle')) || 180) * 1000;
+const IDLE_COUNTDOWN = 30;         // seconds shown in that countdown
+const SLEEP_MS = 5 * 60_000;
+const DONE_SECS = 10;
 const CATALOG_REFRESH_MS = 5 * 60_000;
+const ME = 'me';                   // session target meaning "checked out to the session's person"
 
 let settings = { ...DEFAULTS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}') };
+// Installed to the home screen = probably a wall tablet: start in kiosk mode unless set otherwise.
+if (!('kioskMode' in JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}'))) {
+  settings.kioskMode = matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
+}
 if (!settings.deviceId) {
   // Identifies this browser in the logs when it has no kiosk token.
   settings.deviceId = `dev-${Math.random().toString(36).slice(2, 8)}`;
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  saveSettings();
 }
 let api = makeApi();
 let catalog = { items: [], locations: [], groups: {} };
-let flow = null;        // { type, step, card, andrewId, person, forId, note, cart: [serial] }
-let editing = null;     // serial open in the item page (admin edit), or null when adding
+let session = null;     // { user, card, recipient, note, order: [serial], targets: Map(serial -> ME | location_id) }
+let held = [];          // items scanned on the home screen before anyone identified
 let adminPin = null;    // set while SYS is unlocked
 let localOnlyUnlock = false;
 let pendingPhoto = null;
+let editing = null;     // serial open in the item page (admin edit), or null when adding
+let itemReturn = 'inv'; // where the item page goes back to
+let itemLabelled = false; // the item page was opened from a scanned label (so it already has one)
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const cleanId = (s) => String(s || '').trim().toLowerCase().replace(/@.*/, '');
 
 function makeApi() { return settings.apiUrl === 'demo' ? new DemoApi() : new RemoteApi(settings); }
+function saveSettings() { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); }
 
 const outbox = new Outbox(() => api, renderStatus);
 const mascot = mountMascot($('#mascot'));
-const mascotReceipt = mountMascot($('#mascot-receipt'));
+const mascotDone = mountMascot($('#mascot-done'), { idleTricks: false });
 const scanner = new Scanner($('#video'), onScan);
 
 // ------------------------------------------------------------------ sound
@@ -61,6 +73,7 @@ const sfx = {
   bad: () => { beep(220, 180, 'sawtooth'); },
   click: () => beep(660, 25),
   done: () => [784, 988, 1318].forEach((f, i) => setTimeout(() => beep(f, 110), i * 110)),
+  whee: () => [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => beep(f, 60, 'triangle'), i * 70)),
 };
 
 // ------------------------------------------------------------------ ui helpers
@@ -76,6 +89,7 @@ function toast(msg, kind = '') {
 /** Minimal modal. Resolves with the clicked action's value and the form's field values. */
 function modal(title, html, actions = [{ label: 'OK', value: 'ok', primary: true }]) {
   const dlg = $('#modal');
+  if (dlg.open) dlg.close('replaced');
   $('#modal-title').textContent = title;
   $('#modal-body').innerHTML = html;
   $('#modal-actions').innerHTML = actions.map(a =>
@@ -90,16 +104,29 @@ function modal(title, html, actions = [{ label: 'OK', value: 'ok', primary: true
   });
 }
 
+function currentView() { return $('.view.active')?.id.replace('view-', ''); }
+
 function showView(name) {
   $$('.view').forEach(v => v.classList.toggle('active', v.id === `view-${name}`));
   $$('.tabs button').forEach(b => b.classList.toggle('active', b.dataset.view === name));
-  if (name !== 'flow') scanner.stop();
+  // The camera block lives on the home screen and moves into the session screen.
+  if (name === 'session') $('#session-cam-slot').append($('.home-scan'));
+  if (name === 'home') $('.home').prepend($('.home-scan'));
+  if (name === 'home' || name === 'session') startCamera(); else stopCamera();
+  if (name === 'home') renderHome();
   if (name === 'inv') renderInventory();
   if (name === 'log') renderLog();
+  hideIdle();
 }
 
 function locationLabel(id) {
   return catalog.locations.find(l => l.location_id === id)?.label || id || '—';
+}
+
+/** Short name for buttons: "AirLab Squirrel Hill" -> "SQUIRREL HILL". */
+function shortLoc(id) {
+  const l = catalog.locations.find(x => x.location_id === id);
+  return String(l?.short || l?.label || id || '?').replace(/^airlab\s+/i, '').toUpperCase();
 }
 
 function itemBySerial(serial) {
@@ -116,12 +143,12 @@ function mayTake(it, id) {
   return !groups.length || isStaff(id) || groups.some(g => memberOf(g, id));
 }
 
-/** Resolve any scanned string to a catalog item (serial, serial URL, or alt code). */
+/** Resolve any scanned string to a serial (registered or not) plus its catalog item, if any. */
 function lookup(raw) {
   const serial = parseSerial(raw);
   if (serial) return { serial, item: itemBySerial(serial) };
   const alt = catalog.items.find(i => i.alt_code && String(i.alt_code).trim() === String(raw).trim());
-  return alt ? { serial: String(alt.serial).toUpperCase(), item: alt } : null;
+  return alt ? { serial: normalizeSerial(alt.serial), item: alt } : null;
 }
 
 function thumbHtml(item) {
@@ -131,7 +158,7 @@ function thumbHtml(item) {
 function statusTag(item) {
   if (!item) return '<span class="tag retired">UNKNOWN</span>';
   const s = item.status || 'in';
-  return `<span class="tag ${s}">${s.toUpperCase()}</span>`;
+  return `<span class="tag ${s}">${s === 'in' ? esc(shortLoc(item.location)) : s.toUpperCase()}</span>`;
 }
 
 function fmtTime(t) {
@@ -143,7 +170,7 @@ function fmtTime(t) {
 
 async function loadCatalog() {
   const cached = await kv.get('catalog');
-  if (cached) catalog = cached;
+  if (cached && !catalog.at) catalog = cached;
   try {
     const fresh = await api.catalog();
     catalog = { items: fresh.items || [], locations: fresh.locations || [], groups: fresh.groups || {}, at: Date.now() };
@@ -153,23 +180,25 @@ async function loadCatalog() {
   }
   if (catalog.locations.length && !catalog.locations.some(l => l.location_id === settings.location)) {
     settings.location = catalog.locations[0].location_id;
-    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    saveSettings();
   }
   renderStatus();
   fillLocationSelects();
-  if ($('#view-inv').classList.contains('active')) renderInventory();
+  const v = currentView();
+  if (v === 'inv') renderInventory();
+  if (v === 'home') renderHome();
+  if (v === 'session' && session) renderSession();
 }
 
 function renderStatus() {
   $('#demo-badge').hidden = !api.demo;
-  $('#loc-label').textContent = `◉ ${locationLabel(settings.location).toUpperCase()}`;
-  const loc = catalog.locations.find(l => l.location_id === settings.location);
-  $('#loc-label').title = loc?.description || loc?.Description || '';
+  $('#loc-label').textContent = settings.location ? `◉ ${shortLoc(settings.location)} VAULT` : '';
   const n = outbox.size;
   const b = $('#sync-badge');
   if (!navigator.onLine) { b.hidden = false; b.className = 'badge bad'; b.textContent = n ? `OFFLINE · ${n} QUEUED` : 'OFFLINE'; }
   else if (n) { b.hidden = false; b.className = 'badge warn'; b.textContent = `SYNC PENDING ${n}`; }
   else b.hidden = true;
+  document.body.classList.toggle('kiosk', !!settings.kioskMode);
 }
 
 function fillLocationSelects() {
@@ -185,210 +214,66 @@ function fillLocationSelects() {
   $('#form-settings [name="location"]').value = settings.location;
   $('#cat-list').innerHTML = [...new Set(catalog.items.map(i => i.category).filter(Boolean))]
     .map(c => `<option value="${esc(c)}">`).join('');
+  $('#grp-list').innerHTML = [...new Set([STAFF_GROUP, ...Object.keys(catalog.groups || {})])]
+    .map(n => `<option value="${esc(n)}">`).join('');
 }
 
-// ------------------------------------------------------------------ checkout / checkin flow
-
-// Flow types: OUT / IN move items; MINE shows what someone has out; FIND looks items up by scanning.
-const FLOW_TITLES = { OUT: 'CHECK OUT', IN: 'RETURN', MINE: 'MY ITEMS', FIND: 'FIND ITEM' };
-
-function startFlow(type, preset = {}) {
-  sfx.click();
-  const needId = type === 'OUT' || type === 'MINE' || (type === 'IN' && settings.requireIdForCheckin);
-  flow = { type, step: needId ? 'id' : 'items', card: '', andrewId: '', person: null, forId: '', note: '', cart: [], ...preset };
-  showView('flow');
-  renderFlow();
-  startCamera();
-  bumpActivity();
-}
+// ------------------------------------------------------------------ camera / scanning
 
 async function startCamera() {
   try {
     await scanner.start();
     $('#cam-off').hidden = true;
-    $('#btn-cam').textContent = 'CAMERA OFF';
   } catch (err) {
     $('#cam-off').hidden = false;
-    $('#cam-off').textContent = err.name === 'NotAllowedError' ? 'CAMERA BLOCKED — USE PHOTO' : 'NO CAMERA — USE PHOTO';
-    $('#btn-cam').textContent = 'CAMERA';
+    $('#btn-cam-start').textContent = err.name === 'NotAllowedError' ? 'CAMERA BLOCKED · TAP TO RETRY' : 'TAP TO START CAMERA';
   }
 }
 
 function stopCamera() {
   scanner.stop();
   $('#cam-off').hidden = false;
-  $('#cam-off').textContent = 'CAMERA OFF';
-  $('#btn-cam').textContent = 'CAMERA';
+  $('#btn-cam-start').textContent = 'TAP TO START CAMERA';
 }
 
-function renderFlow() {
-  const f = flow;
-  const moving = f.type === 'OUT' || f.type === 'IN';
-  $('#flow-title').textContent = `${FLOW_TITLES[f.type]} @ ${locationLabel(settings.location).toUpperCase()}`;
-  $('.steps').hidden = !moving;
-  $('.extras').hidden = !moving || f.step !== 'items';
-  $('#btn-confirm').hidden = !moving;
-  $('#cart').hidden = f.type === 'MINE';
-  const order = ['id', 'items', 'done'];
-  $$('.steps span').forEach(s => {
-    const i = order.indexOf(s.dataset.step), cur = order.indexOf(f.step);
-    s.className = i === cur ? 'on' : i < cur ? 'done' : '';
-  });
-  $('#scan-prompt').textContent = f.step === 'id' ? '> SCAN YOUR CMU ID CARD BARCODE'
-    : { OUT: '> SCAN ITEMS TO TAKE', IN: '> SCAN ITEMS TO RETURN', FIND: '> SCAN ANY AL- LABEL' }[f.type];
-  $('#btn-type').textContent = f.step === 'id' ? 'TYPE ANDREW ID' : 'TYPE CODE';
-  $('#btn-skip-id').hidden = !(f.step === 'id' && f.type === 'IN');
-  const who = flowUser();
-  $('#who').innerHTML = who ? `USER: <b>${esc(who)}</b>` : f.card ? 'USER: <b>CARD SCANNED</b>' : '';
-  $('#btn-for').hidden = !(f.type === 'OUT' && isStaff(who));
-  $('#btn-for').textContent = f.forId ? `FOR: ${f.forId}` : 'FOR SOMEONE ELSE';
-  $('#flow-extra').textContent = f.note ? `NOTE: ${f.note}` : '';
-  $('#cart').innerHTML = f.cart.map(serial => {
-    const it = itemBySerial(serial);
-    return `<li>${thumbHtml(it)}
-      <div><div class="name">${esc(it?.name || 'UNKNOWN ITEM')}</div>
-      <div class="sub">${esc(serial)}</div>${cartWarning(it)}</div>
-      <button data-remove="${esc(serial)}" aria-label="Remove">✕</button></li>`;
-  }).join('');
-  $('#btn-confirm').disabled = !(f.step === 'items' && f.cart.length);
-  $('#btn-confirm').textContent = f.cart.length ? `CONFIRM ${f.cart.length}` : 'CONFIRM';
-}
-
-function cartWarning(it) {
-  if (!it) return '<div class="sub warn">NOT IN CATALOG — WILL BE LOGGED</div>';
-  if (it.status === 'retired') return '<div class="sub warn">RETIRED ITEM</div>';
-  if (flow.type === 'OUT' && !mayTake(it, flow.forId || flowUser())) return `<div class="sub warn">LIMITED TO ${esc(String(it.groups).toUpperCase())}</div>`;
-  if (flow.type === 'OUT' && it.status === 'out') return `<div class="sub warn">LISTED AS OUT TO ${esc(it.holder || '?')}</div>`;
-  if (flow.type === 'IN' && it.status !== 'out') return '<div class="sub warn">WAS NOT CHECKED OUT</div>';
-  return '';
-}
-
+/** Every scan lands here; what it means depends on the screen. */
 async function onScan(raw) {
   bumpActivity();
+  if ($('#modal').open) return;
   const vp = $('.viewport');
   vp.classList.remove('hit'); void vp.offsetWidth; vp.classList.add('hit');
-
-  if (!flow || $('#modal').open) return;
   const hit = lookup(raw);
+  const view = currentView();
 
-  if (flow.type === 'FIND') {
-    if (hit?.item) { sfx.ok(); showItem(hit.serial); }
-    else { sfx.bad(); toast(hit ? `${hit.serial} IS NOT IN THE VAULT` : `NOT AN INVENTORY CODE: ${raw.slice(0, 24)}`, 'bad'); }
+  if (view === 'home') {
+    if (hit) holdItem(hit.serial);
+    else await identifyCard(raw);
     return;
   }
-
-  if (flow.step === 'id') {
-    if (hit && flow.type !== 'MINE') {
-      // Someone scanned an item first; keep it and still ask for the ID.
-      addToCart(hit.serial);
-      toast('ITEM ADDED — NOW SCAN YOUR ID', 'warn');
-      return;
+  if (view === 'session' && session) {
+    if (hit) { await sessionScan(hit.serial); return; }
+    if (raw === session.card) return;
+    if (/^AL/i.test(raw.trim())) { sfx.bad(); toast(`UNREADABLE LABEL: ${raw.slice(0, 20)}`, 'bad'); return; }
+    // Another ID card: switch people (after confirming if there are unsaved changes).
+    if (changes().length) {
+      const r = await modal('SWITCH USER?', '<p>Another ID was scanned. Your unsaved changes will be dropped.</p>',
+        [{ label: 'KEEP GOING', value: 'no', primary: true }, { label: 'SWITCH', value: 'yes' }]);
+      if (r.action !== 'yes') return;
     }
-    await identify(raw);
-    return;
+    session = null;
+    await identifyCard(raw);
   }
-
-  if (!hit) {
-    if (raw === flow.card) return;
-    sfx.bad(); mascot.set('error', 1500);
-    toast(`NOT AN INVENTORY CODE: ${raw.slice(0, 24)}`, 'bad');
-    return;
-  }
-  addToCart(hit.serial);
-}
-
-function flowUser() {
-  return flow?.andrewId || flow?.person?.andrew_id || '';
-}
-
-function addToCart(serial) {
-  if (flow.cart.includes(serial)) { toast(`${serial} ALREADY IN LIST`); return; }
-  const it = itemBySerial(serial);
-  const who = flow.forId || flowUser();
-  if (flow.type === 'OUT' && who && it && !mayTake(it, who)) {
-    sfx.bad(); mascot.set('error', 1500);
-    toast(`${serial} IS LIMITED TO ${String(it.groups).toUpperCase()}`, 'bad');
-    return;
-  }
-  flow.cart.push(serial);
-  sfx.ok();
-  toast(`+ ${it?.name || serial}`, it ? '' : 'warn');
-  renderFlow();
-}
-
-async function identify(card) {
-  sfx.ok();
-  flow.card = card;
-  scanner.stop();
-  let person = null;
-  try { person = await withTimeout(api.whois(card), 5000); } catch { /* offline: ask */ }
-  if (person?.andrew_id) {
-    flow.person = person;
-    toast(`HELLO, ${person.andrew_id.toUpperCase()}`);
-  } else {
-    const r = await modal('NEW CARD',
-      `<p>First time with this card at the kiosk. Enter your Andrew ID once and we'll remember it.</p>
-       <input name="andrew" placeholder="andrew id" autocapitalize="none" autocomplete="off">`,
-      [{ label: 'CANCEL', value: 'cancel' }, { label: 'OK', value: 'ok', primary: true }]);
-    const id = (r.fields.andrew || '').toLowerCase().replace(/@.*/, '');
-    if (!flow) return;
-    if (r.action !== 'ok' || !id) { flow.card = ''; renderFlow(); startCamera(); return; }
-    flow.andrewId = id;
-  }
-  identified();
-}
-
-function identified() {
-  if (flow.type === 'MINE') { showMine(flowUser()); return; }
-  flow.step = 'items';
-  dropRestricted();
-  renderFlow();
-  startCamera();
-}
-
-/** Once we know who is checking out, remove items scanned earlier that they may not take. */
-function dropRestricted() {
-  if (flow.type !== 'OUT') return;
-  const who = flow.forId || flowUser();
-  const blocked = flow.cart.filter(s => itemBySerial(s) && !mayTake(itemBySerial(s), who));
-  if (!blocked.length) return;
-  flow.cart = flow.cart.filter(s => !blocked.includes(s));
-  sfx.bad();
-  toast(`REMOVED (GROUP ONLY): ${blocked.join(', ')}`, 'bad');
-}
-
-async function addNote() {
-  bumpActivity();
-  const r = await modal('NOTE', `<p class="dim">Saved with this checkout, e.g. "sharing with the drone team".</p>
-    <textarea name="note" rows="3" maxlength="500">${esc(flow.note)}</textarea>`,
-    [{ label: 'CANCEL', value: 'cancel' }, { label: 'SAVE', value: 'ok', primary: true }]);
-  if (r.action === 'ok' && flow) { flow.note = r.fields.note; renderFlow(); }
-}
-
-async function checkoutFor() {
-  bumpActivity();
-  const r = await modal('CHECK OUT FOR', `<p class="dim">The items will be listed under this person; you are recorded as who did it.</p>
-    <input name="andrew" placeholder="andrew id" autocapitalize="none" autocomplete="off" value="${esc(flow.forId)}">`,
-    [{ label: 'CLEAR', value: 'clear' }, { label: 'OK', value: 'ok', primary: true }]);
-  if (!flow) return;
-  if (r.action === 'clear') flow.forId = '';
-  if (r.action === 'ok') flow.forId = r.fields.andrew.toLowerCase().replace(/@.*/, '');
-  renderFlow();
 }
 
 async function typeCode() {
   bumpActivity();
-  if (!flow) return;
-  if (flow.step === 'id') {
-    const r = await modal('ANDREW ID', '<input name="andrew" placeholder="andrew id" autocapitalize="none" autocomplete="off">',
-      [{ label: 'CANCEL', value: 'cancel' }, { label: 'OK', value: 'ok', primary: true }]);
-    const id = (r.fields.andrew || '').toLowerCase().replace(/@.*/, '');
-    if (r.action === 'ok' && id && flow?.step === 'id') { flow.andrewId = id; identified(); }
-    return;
-  }
-  const r = await modal('TYPE CODE', '<input name="code" placeholder="12 or AL-12" inputmode="numeric" autocomplete="off">',
+  const r = await modal('TYPE CODE', `<p class="dim">The number on an item's AL- label${currentView() === 'home' ? ' (for your Andrew ID use the box on the right)' : ''}.</p>
+    <input name="code" placeholder="12 or AL-12" inputmode="numeric" autocomplete="off">`,
     [{ label: 'CANCEL', value: 'cancel' }, { label: 'ADD', value: 'ok', primary: true }]);
-  if (r.action === 'ok' && r.fields.code && flow) onScan(typedSerial(r.fields.code));
+  if (r.action !== 'ok' || !r.fields.code) return;
+  const serial = normalizeSerial(typedSerial(r.fields.code));
+  if (!serial) { sfx.bad(); toast('NOT A SERIAL NUMBER', 'bad'); return; }
+  onScan(serial);
 }
 
 async function scanPhoto(file) {
@@ -404,112 +289,293 @@ async function scanPhoto(file) {
   }
 }
 
-async function confirmFlow() {
-  const f = flow;
-  if (!f || !f.cart.length) return;
-  $('#btn-confirm').disabled = true;
-  $('#btn-confirm').textContent = 'TRANSMITTING…';
-  scanner.stop();
-  const txn = {
-    id: uuid(), type: f.type, location: settings.location, card: f.card, andrew_id: f.andrewId,
-    for_andrew_id: f.forId, note: f.note, items: f.cart, client_time: new Date().toISOString(),
-  };
-  outbox.add(txn);
-  applyLocally(txn, flowUser());
-  let res = null;
-  try { res = await withTimeout(outbox.flush(txn.id), 10_000); } catch { /* stays queued */ }
-  showReceipt(f, res);
+// ------------------------------------------------------------------ home / sign-in
+
+function renderHome() {
+  const counts = {};
+  for (const it of catalog.items) if (it.status === 'in') counts[it.location] = (counts[it.location] || 0) + 1;
+  $('#vaults').innerHTML = catalog.locations.map(l => `
+    <div class="vault ${l.location_id === settings.location ? 'here' : ''}">
+      <b>${esc(shortLoc(l.location_id))}</b><small>${counts[l.location_id] || 0} ITEMS${l.location_id === settings.location ? ' · YOU ARE HERE' : ''}</small>
+    </div>`).join('');
+  $('#held').hidden = !held.length;
+  $('#held').innerHTML = held.length ? `<b>${held.length} ITEM${held.length > 1 ? 'S' : ''} READY:</b> ${held.map(s => esc(itemBySerial(s)?.name || s)).join(', ')}
+    <div class="dim">Now scan your ID or type your Andrew ID.</div>` : '';
 }
 
-/** Optimistic catalog update so the next scan at this kiosk sees the new status. */
+function holdItem(serial) {
+  if (!held.includes(serial)) held.push(serial);
+  sfx.ok();
+  toast(`${itemBySerial(serial)?.name || serial} · NOW SCAN YOUR ID`);
+  renderHome();
+}
+
+async function identifyCard(card) {
+  sfx.ok();
+  mascot.set('scan', 1500);
+  let person = null;
+  try { person = await withTimeout(api.whois(card), 6000); } catch { /* offline: ask */ }
+  if (person?.andrew_id) { startSession(person.andrew_id, card); return; }
+  const r = await modal('NEW CARD', `<p>First time with this card. Enter your Andrew ID once and it will be remembered.</p>
+    <input name="andrew" placeholder="andrew id" autocapitalize="none" autocomplete="off">`,
+    [{ label: 'CANCEL', value: 'cancel' }, { label: 'OK', value: 'ok', primary: true }]);
+  const id = cleanId(r.fields.andrew);
+  if (r.action !== 'ok' || !id) return;
+  api.registerCard(card, id).catch(() => { /* remembered on its next checkout instead */ });
+  startSession(id, card);
+}
+
+function startSession(user, card = '') {
+  user = cleanId(user);
+  if (!user) return;
+  session = { user, card, recipient: user, note: '', order: [], targets: new Map() };
+  for (const it of catalog.items) {
+    if (it.status === 'out' && String(it.holder || '').toLowerCase() === user) addRow(normalizeSerial(it.serial), ME);
+  }
+  const pending = held;
+  held = [];
+  $('#login-id').value = '';
+  showView('session');
+  for (const s of pending) sessionScan(s, true);
+  renderSession();
+  toast(`HELLO, ${user.toUpperCase()}`);
+}
+
+function endSession() {
+  session = null;
+  held = [];
+  goHome();
+}
+
+// ------------------------------------------------------------------ session list
+
+function addRow(serial, target) {
+  if (!session.order.includes(serial)) session.order.unshift(serial);
+  session.targets.set(serial, target);
+}
+
+/** Where the item is now: ME (with this person), 'other' (with someone else), a location id, or 'retired'. */
+function currentOf(it) {
+  if (!it) return 'unknown';
+  if (it.status === 'retired') return 'retired';
+  if (it.status === 'out') return String(it.holder || '').toLowerCase() === session.user ? ME : 'other';
+  return it.location || '';
+}
+
+/** Rows whose target differs from where the item is now. */
+function changes() {
+  if (!session) return [];
+  return session.order.filter(s => {
+    const it = itemBySerial(s);
+    const t = session.targets.get(s);
+    const cur = currentOf(it);
+    if (!it || cur === 'retired') return false;
+    if (t === ME) return cur !== ME || session.recipient !== session.user;
+    return t !== cur;
+  });
+}
+
+async function sessionScan(serial, quiet = false) {
+  const it = itemBySerial(serial);
+  if (!it) {
+    sfx.bad();
+    const r = await modal(`${serial} IS NOT IN THE VAULT YET`,
+      '<p>This label hasn\'t been registered. Add it now? It takes a name and, ideally, a photo.</p>',
+      [{ label: 'NOT NOW', value: 'no' }, { label: 'REGISTER IT', value: 'yes', primary: true }]);
+    if (r.action === 'yes') openItem(null, { serial, returnTo: 'session' });
+    return;
+  }
+  if (it.status === 'retired') { sfx.bad(); toast(`${serial} IS RETIRED`, 'bad'); return; }
+  const cur = currentOf(it);
+  const has = session.order.includes(serial);
+  let target;
+  if (!has) target = cur === ME ? settings.location : ME;
+  else target = session.targets.get(serial) === ME ? settings.location : ME;
+  if (target === ME && !mayTake(it, session.recipient)) {
+    sfx.bad();
+    toast(`${serial} IS LIMITED TO ${String(it.groups).toUpperCase()}`, 'bad');
+    target = cur === ME || cur === 'other' ? settings.location : cur;
+  } else if (!quiet) {
+    sfx.ok();
+  }
+  addRow(serial, target);
+  renderSession(serial);
+}
+
+function setTarget(serial, target) {
+  const it = itemBySerial(serial);
+  if (target === ME && !mayTake(it, session.recipient)) {
+    sfx.bad(); toast(`LIMITED TO ${String(it.groups).toUpperCase()}`, 'bad'); return;
+  }
+  sfx.click();
+  session.targets.set(serial, target);
+  renderSession();
+}
+
+function describe(it, cur, target) {
+  const now = cur === ME ? `WITH ${session.user.toUpperCase()}` : cur === 'other' ? `OUT TO ${String(it.holder).toUpperCase()}`
+    : cur === 'retired' ? 'RETIRED' : `IN ${shortLoc(cur)}`;
+  const changing = target === ME ? (cur !== ME || session.recipient !== session.user) : target !== cur;
+  if (!changing) return { text: now, change: '' };
+  let change;
+  if (target === ME) change = session.recipient !== session.user ? `CHECK OUT FOR ${session.recipient.toUpperCase()}` : 'CHECK OUT';
+  else if (cur === ME || cur === 'other') change = `RETURN TO ${shortLoc(target)}`;
+  else change = `MOVE TO ${shortLoc(target)}`;
+  return { text: now, change };
+}
+
+function renderSession(flash) {
+  if (!session) return;
+  const s = session;
+  $('#who').textContent = s.user.toUpperCase();
+  const mine = s.order.filter(x => currentOf(itemBySerial(x)) === ME).length;
+  $('#session-sub').textContent = `${mine} ITEM${mine === 1 ? '' : 'S'} CHECKED OUT · SCAN OR ADD MORE`;
+  $('#btn-for').hidden = !isStaff(s.user);
+  $('#btn-for').textContent = s.recipient !== s.user ? `FOR: ${s.recipient.toUpperCase()}` : 'FOR SOMEONE ELSE';
+  $('#session-extra').textContent = s.note ? `NOTE: ${s.note}` : '';
+  const meLabel = s.recipient !== s.user ? `WITH ${s.recipient.toUpperCase()}` : 'WITH ME';
+  $('#list').innerHTML = s.order.map(serial => {
+    const it = itemBySerial(serial);
+    const cur = currentOf(it);
+    const t = s.targets.get(serial);
+    const d = describe(it, cur, t);
+    const may = mayTake(it, s.recipient);
+    const btn = (value, label, disabled = false) =>
+      `<button data-target="${esc(value)}" class="${t === value ? 'on' : ''} ${cur === value ? 'cur' : ''}" ${disabled ? 'disabled' : ''}>${esc(label)}</button>`;
+    return `<li class="${d.change ? 'changed' : ''} ${flash === serial ? 'flash' : ''}" data-serial="${esc(serial)}">
+      ${thumbHtml(it)}
+      <div class="info"><div class="name">${esc(it?.name || serial)}</div>
+        <div class="sub">${esc(serial)} · ${esc(d.text)}${it?.groups ? ` · <span class="warn">${esc(String(it.groups).toUpperCase())} ONLY</span>` : ''}</div>
+        ${d.change ? `<div class="change">→ ${esc(d.change)}</div>` : ''}</div>
+      <div class="seg">${btn(ME, meLabel, !may)}${catalog.locations.map(l => btn(l.location_id, shortLoc(l.location_id))).join('')}</div>
+    </li>`;
+  }).join('') || '<li class="empty">NOTHING CHECKED OUT YET.<br>SCAN AN ITEM OR TAP ADD FROM LIST.</li>';
+  const n = changes().length;
+  $('#btn-confirm').disabled = !n;
+  $('#btn-confirm').textContent = n ? `CONFIRM ${n} CHANGE${n > 1 ? 'S' : ''}` : 'NO CHANGES YET';
+  if (flash) $(`#list [data-serial="${CSS.escape(flash)}"]`)?.scrollIntoView({ block: 'nearest' });
+}
+
+async function pickFromList() {
+  bumpActivity();
+  const p = modal('ADD FROM LIST', `
+    <input id="pick-q" type="search" placeholder="SEARCH" autocomplete="off">
+    <ul id="pick-list" class="pick-list"></ul>`, [{ label: 'DONE', value: 'ok', primary: true }]);
+  const draw = () => {
+    const q = $('#pick-q').value.trim().toLowerCase();
+    $('#pick-list').innerHTML = catalog.items
+      .filter(i => i.status !== 'retired')
+      .filter(i => !q || [i.serial, i.name, i.category, i.holder, i.description].join(' ').toLowerCase().includes(q))
+      .sort((a, b) => String(a.name).localeCompare(String(b.name)))
+      .map(i => {
+        const s = normalizeSerial(i.serial);
+        const inList = session.order.includes(s);
+        return `<li data-serial="${esc(s)}" class="${inList ? 'picked' : ''}">${thumbHtml(i)}
+          <div><div>${esc(i.name)}</div><div class="dim">${statusTag(i)}${esc(s)}${i.status === 'out' ? ' · ' + esc(i.holder) : ''}</div></div>
+          <span class="pick-mark">${inList ? '✓' : '+'}</span></li>`;
+      }).join('') || '<li class="dim">NO MATCHES</li>';
+  };
+  draw();
+  $('#pick-q').addEventListener('input', draw);
+  $('#pick-list').addEventListener('click', (e) => {
+    const s = e.target.closest('[data-serial]')?.dataset.serial;
+    if (!s) return;
+    if (!session.order.includes(s)) sessionScan(s);
+    draw();
+  });
+  await p;
+}
+
+async function addNote() {
+  bumpActivity();
+  const r = await modal('NOTE', `<p class="dim">Saved with these changes, e.g. "sharing with the drone team".</p>
+    <textarea name="note" rows="3" maxlength="500">${esc(session.note)}</textarea>`,
+    [{ label: 'CANCEL', value: 'cancel' }, { label: 'SAVE', value: 'ok', primary: true }]);
+  if (r.action === 'ok' && session) { session.note = r.fields.note; renderSession(); }
+}
+
+async function checkoutFor() {
+  bumpActivity();
+  const r = await modal('CHECK OUT FOR', `<p class="dim">Items set to WITH… go to this person; you are recorded as who did it.</p>
+    <input name="andrew" placeholder="andrew id" autocapitalize="none" autocomplete="off" value="${esc(session.recipient === session.user ? '' : session.recipient)}">`,
+    [{ label: 'JUST ME', value: 'clear' }, { label: 'OK', value: 'ok', primary: true }]);
+  if (!session) return;
+  if (r.action === 'clear') session.recipient = session.user;
+  if (r.action === 'ok' && cleanId(r.fields.andrew)) session.recipient = cleanId(r.fields.andrew);
+  renderSession();
+}
+
+/** Turn the list's changes into transactions: one OUT, plus one IN per destination vault. */
+async function confirmSession() {
+  const s = session;
+  const rows = changes();
+  if (!rows.length) return;
+  $('#btn-confirm').disabled = true;
+  $('#btn-confirm').textContent = 'SAVING…';
+  const base = { andrew_id: s.user, card: s.card, note: s.note, client_time: new Date().toISOString() };
+  const txns = [];
+  const outs = rows.filter(r => s.targets.get(r) === ME);
+  if (outs.length) {
+    txns.push({ ...base, id: uuid(), type: 'OUT', location: settings.location, items: outs,
+                for_andrew_id: s.recipient !== s.user ? s.recipient : '' });
+  }
+  for (const l of catalog.locations) {
+    const ins = rows.filter(r => s.targets.get(r) === l.location_id);
+    if (ins.length) txns.push({ ...base, id: uuid(), type: 'IN', location: l.location_id, items: ins });
+  }
+  const summary = rows.map(r => {
+    const it = itemBySerial(r);
+    return { serial: r, item: it, change: describe(it, currentOf(it), s.targets.get(r)).change };
+  });
+  for (const t of txns) { outbox.add(t); applyLocally(t, s.user); }
+  let synced = false;
+  try {
+    await withTimeout(outbox.flush(), 12_000);
+    synced = !outbox.size;
+  } catch { /* stays queued */ }
+  showDone(summary, synced, s.user);
+}
+
+/** Optimistic catalog update so this kiosk shows the new state immediately. */
 function applyLocally(txn, who) {
   for (const serial of txn.items) {
     const it = itemBySerial(serial);
     if (!it || it.status === 'retired') continue;
     it.status = txn.type === 'OUT' ? 'out' : 'in';
-    it.holder = txn.type === 'OUT' ? (txn.for_andrew_id || who || 'card') : '';
+    it.holder = txn.type === 'OUT' ? (txn.for_andrew_id || who) : '';
     it.location = txn.location;
     it.last_action = txn.type;
-    it.last_by = who || '';
+    it.last_by = who;
     it.updated_at = txn.client_time;
   }
   kv.set('catalog', catalog);
 }
 
-function showReceipt(f, res) {
-  flow = null;
-  showView('receipt');
-  const where = locationLabel(settings.location);
-  $('#receipt-title').textContent = f.type === 'OUT'
-    ? `CHECKED OUT ${f.cart.length} ITEM${f.cart.length > 1 ? 'S' : ''}`
-    : `RETURNED ${f.cart.length} ITEM${f.cart.length > 1 ? 'S' : ''} TO ${where.toUpperCase()}`;
-  $('#receipt-list').innerHTML = f.cart.map(s => {
-    const it = itemBySerial(s);
-    return `<li>${thumbHtml(it)}<div><div class="name">${esc(it?.name || s)}</div><div class="sub">${esc(s)}</div></div><span></span></li>`;
-  }).join('');
-  const lines = [];
-  if (f.forId) lines.push(`FOR ${f.forId.toUpperCase()}`);
-  if (f.note) lines.push(`NOTE: ${f.note}`);
-  if (!res) lines.push('⚠ NO CONNECTION — SAVED ON THIS KIOSK, WILL SYNC AUTOMATICALLY.');
-  else if (res.error) lines.push(`⚠ SERVER REJECTED: ${res.error}`);
-  else lines.push(...(res.warnings || []));
-  $('#receipt-warn').textContent = lines.join('\n');
-  if (res && !res.error) { sfx.done(); mascotReceipt.set('happy'); } else { sfx.bad(); mascotReceipt.set('error'); }
-  let n = RECEIPT_SECS;
-  $('#receipt-count').textContent = n;
-  clearInterval(showReceipt.timer);
-  showReceipt.timer = setInterval(() => {
-    $('#receipt-count').textContent = --n;
+function showDone(summary, synced, user) {
+  session = null;
+  showView('done');
+  const outs = summary.filter(r => r.change.startsWith('CHECK OUT')).length;
+  const back = summary.length - outs;
+  $('#done-title').textContent = [outs && `TOOK ${outs}`, back && `RETURNED/MOVED ${back}`].filter(Boolean).join(' · ')
+    + ` · THANKS ${user.toUpperCase()}!`;
+  $('#done-list').innerHTML = summary.map(r => `<li>${thumbHtml(r.item)}<div class="info"><div class="name">${esc(r.item?.name || r.serial)}</div>
+    <div class="sub">${esc(r.serial)}</div></div><div class="change">${esc(r.change)}</div></li>`).join('');
+  $('#done-warn').textContent = synced ? '' : '⚠ NO CONNECTION: SAVED ON THIS DEVICE, IT WILL SYNC AUTOMATICALLY.';
+  if (synced) { sfx.done(); mascotDone.set('happy'); } else { sfx.bad(); mascotDone.set('error'); }
+  let n = DONE_SECS;
+  $('#done-count').textContent = n;
+  clearInterval(showDone.timer);
+  showDone.timer = setInterval(() => {
+    $('#done-count').textContent = --n;
     if (n <= 0) goHome();
   }, 1000);
   loadCatalog();
 }
 
-/** Everything this person currently has checked out, plus their recent activity. */
-async function showMine(andrewId) {
-  flow = null;
-  scanner.stop();
-  showView('mine');
-  const id = andrewId.toLowerCase();
-  const mine = catalog.items.filter(i => i.status === 'out' && String(i.holder || '').toLowerCase() === id);
-  $('#mine-title').textContent = mine.length
-    ? `${id.toUpperCase()} HAS ${mine.length} ITEM${mine.length > 1 ? 'S' : ''} OUT`
-    : `${id.toUpperCase()} HAS NOTHING CHECKED OUT`;
-  $('#mine-list').innerHTML = mine.map(it => `<li>${thumbHtml(it)}<div><div class="name">${esc(it.name)}</div>
-    <div class="sub">${esc(it.serial)} · SINCE ${fmtTime(it.updated_at)}</div></div><span></span></li>`).join('');
-  $('#mine-list').hidden = !mine.length;
-  $('#btn-mine-return').hidden = !mine.length;
-  $('#btn-mine-return').onclick = () => startFlow('IN', { step: 'items', andrewId: id, cart: mine.map(i => i.serial) });
-  mascot.set(mine.length ? 'idle' : 'happy', 1500);
-  $('#mine-history').innerHTML = '<tr><td class="dim">LOADING…</td></tr>';
-  try {
-    const rows = (await api.log(200)).filter(m => m.andrew_id === id || m.for_andrew_id === id).slice(0, 15);
-    $('#mine-history').innerHTML = rows.map(m => `<tr><td>${fmtTime(m.timestamp)}</td><td>${esc(m.action)}</td>
-      <td>${esc(itemBySerial(m.serial)?.name || m.serial)}</td><td>${esc(locationLabel(m.kiosk_location))}</td></tr>`).join('')
-      || '<tr><td class="dim">NO ACTIVITY YET</td></tr>';
-  } catch {
-    $('#mine-history').innerHTML = '<tr><td class="dim">HISTORY UNAVAILABLE OFFLINE</td></tr>';
-  }
-}
-
-const TIPS = [
-  'HI! TAKING SOMETHING OR BRINGING IT BACK?',
-  'TAP ME FOR A BARREL ROLL!',
-  'NOT SURE WHO HAS IT? TRY FIND ITEM.',
-  'NO LABEL ON IT? ADD NEW ITEM.',
-  'LEAVE A NOTE WHEN YOU SHARE GEAR.',
-];
-let tip = 0;
-setInterval(() => {
-  if (!$('#view-home').classList.contains('active')) return;
-  tip = (tip + 1) % TIPS.length;
-  $('#greet').textContent = TIPS[tip];
-}, 8000);
-
 function goHome() {
-  clearInterval(showReceipt.timer);
-  flow = null;
-  scanner.stop();
+  clearInterval(showDone.timer);
+  session = null;
+  if ($('#modal').open) $('#modal').close('home');
   showView('home');
   mascot.set('idle');
 }
@@ -521,12 +587,12 @@ function renderInventory() {
   const f = $('#inv-filter').value;
   const items = catalog.items
     .filter(i => !f || (i.status || 'in') === f)
-    .filter(i => !q || [i.serial, i.name, i.description, i.holder, i.category].join(' ').toLowerCase().includes(q))
+    .filter(i => !q || [i.serial, i.name, i.description, i.holder, i.category, shortLoc(i.location)].join(' ').toLowerCase().includes(q))
     .sort((a, b) => String(a.name).localeCompare(String(b.name)));
   $('#inv-list').innerHTML = items.map(i => `
-    <li data-serial="${esc(i.serial)}">${thumbHtml(i)}
+    <li data-serial="${esc(normalizeSerial(i.serial))}">${thumbHtml(i)}
       <div><div>${esc(i.name)}</div>
-      <div class="dim">${statusTag(i)}${esc(i.serial)}${i.status === 'out' ? ' · ' + esc(i.holder) : ' · ' + esc(locationLabel(i.location))}</div></div>
+      <div class="dim">${statusTag(i)}${esc(normalizeSerial(i.serial))}${i.status === 'out' ? ' · ' + esc(i.holder) : ''}</div></div>
     </li>`).join('') || '<li class="dim">NO MATCHES</li>';
 }
 
@@ -535,24 +601,23 @@ async function showItem(serial) {
   if (!it) return;
   const body = `
     <div id="item-photo-slot">${it.thumb ? `<img class="photo" src="${esc(it.thumb)}" alt="">` : ''}</div>
-    <p>${statusTag(it)}<b>${esc(it.serial)}</b> · ${esc(it.category || '')}</p>
+    <p>${statusTag(it)}<b>${esc(normalizeSerial(it.serial))}</b> · ${esc(it.category || '')}</p>
     <p>${esc(it.description || '')}</p>
     ${it.groups ? `<p class="warn-text">LIMITED TO: ${esc(String(it.groups).toUpperCase())}</p>` : ''}
-    <p class="dim">${it.status === 'out' ? `OUT TO ${esc(it.holder)} SINCE ${fmtTime(it.updated_at)}` : `AT ${esc(locationLabel(it.location))}`}
-      · HOME ${esc(locationLabel(it.home_location))}</p>
-    ${it.last_action ? `<p class="dim">LAST: ${it.last_action === 'OUT' ? 'CHECKED OUT' : 'CHECKED IN'} BY ${esc(it.last_by || '?')} · ${fmtTime(it.updated_at)}</p>` : ''}
+    <p class="dim">${it.status === 'out' ? `OUT TO ${esc(it.holder)} SINCE ${fmtTime(it.updated_at)}` : `IN ${esc(locationLabel(it.location))}`}</p>
     <div id="item-history" class="dim">LOADING HISTORY…</div>`;
   const actions = [{ label: 'CLOSE', value: 'close', primary: true }];
   if (adminPin) actions.unshift({ label: 'EDIT', value: 'edit' });
   const p = modal(it.name, body, actions);
-  if (it.hasPhoto) api.photo(serial).then(url => { if (url) $('#item-photo-slot').innerHTML = `<img class="photo" src="${esc(url)}" alt="">`; }).catch(() => {});
+  if (it.hasPhoto) api.photo(serial).then(url => { if (url && $('#item-photo-slot')) $('#item-photo-slot').innerHTML = `<img class="photo" src="${esc(url)}" alt="">`; }).catch(() => {});
   api.log(8, serial).then(rows => {
+    if (!$('#item-history')) return;
     $('#item-history').innerHTML = rows.length
-      ? '<table class="log">' + rows.map(m => `<tr><td>${fmtTime(m.timestamp)}</td><td>${esc(m.action)}</td><td>${esc(m.andrew_id)}</td><td>${esc(locationLabel(m.kiosk_location))}</td></tr>`).join('') + '</table>'
+      ? '<table class="log">' + rows.map(m => `<tr><td>${fmtTime(m.timestamp)}</td><td>${esc(m.action)}</td><td>${esc(m.andrew_id)}</td><td>${esc(shortLoc(m.kiosk_location))}</td></tr>`).join('') + '</table>'
       : 'NO HISTORY';
-  }).catch(() => { $('#item-history').textContent = 'HISTORY UNAVAILABLE OFFLINE'; });
+  }).catch(() => { if ($('#item-history')) $('#item-history').textContent = 'HISTORY UNAVAILABLE OFFLINE'; });
   const r = await p;
-  if (r.action === 'edit') openItem(serial);
+  if (r.action === 'edit') openItem(serial, { returnTo: 'inv' });
 }
 
 async function renderLog() {
@@ -567,133 +632,47 @@ async function renderLog() {
       const who = (m.andrew_id || '—') + (m.for_andrew_id ? ` → ${m.for_andrew_id}` : '');
       return `<tr><td>${fmtTime(m.timestamp)}</td><td>${esc(m.action)}</td>
         <td>${esc(it?.name || m.serial)}${m.user_note ? `<div class="dim">“${esc(m.user_note)}”</div>` : ''}</td>
-        <td>${esc(who)}</td><td>${esc(locationLabel(m.kiosk_location))}</td></tr>`;
+        <td>${esc(who)}</td><td>${esc(shortLoc(m.kiosk_location))}</td></tr>`;
     }).join('') || '<tr><td colspan="5" class="dim">NO MOVEMENTS YET</td></tr>';
   } catch {
     $('#log-body').innerHTML = '<tr><td colspan="5" class="dim">LOG UNAVAILABLE OFFLINE</td></tr>';
   }
 }
 
-// ------------------------------------------------------------------ SYS (admin)
+// ------------------------------------------------------------------ item page (add / edit)
 
-async function unlock() {
-  const pin = $('#pin').value.trim();
-  $('#pin-msg').textContent = '';
-  try {
-    await api.verifyPin(pin);
-    adminPin = pin;
-    localOnlyUnlock = false;
-  } catch (err) {
-    if (/bad_pin|pin_locked/.test(err.message)) { sfx.bad(); $('#pin-msg').textContent = err.message.toUpperCase(); return; }
-    // Backend unreachable or misconfigured: allow fixing kiosk settings only.
-    const r = await modal('BACKEND UNREACHABLE', `<p>${esc(err.message)}</p><p>Open kiosk settings only (item editing needs the server)?</p>`,
-      [{ label: 'CANCEL', value: 'no' }, { label: 'OPEN SETTINGS', value: 'yes', primary: true }]);
-    if (r.action !== 'yes') return;
-    adminPin = null;
-    localOnlyUnlock = true;
-  }
-  $('#pin').value = '';
-  $('#sys-locked').hidden = true;
-  $('#sys-open').hidden = false;
-  $$('.subtabs [data-sub="groups"], .subtabs [data-sub="labels"]').forEach(b => { b.disabled = localOnlyUnlock; });
-  openSub('settings');
-  fillSettingsForm();
-  bumpActivity();
-}
-
-function lock() {
-  adminPin = null;
-  localOnlyUnlock = false;
-  $('#sys-locked').hidden = false;
-  $('#sys-open').hidden = true;
-}
-
-function openSub(name) {
-  $$('.subtabs [data-sub]').forEach(b => b.classList.toggle('active', b.dataset.sub === name));
-  $$('[data-sub-panel]').forEach(p => p.classList.toggle('active', p.dataset.subPanel === name));
-  if (name === 'groups') renderGroups();
-}
-
-function renderGroups() {
-  const groups = catalog.groups || {};
-  $('#grp-list').innerHTML = [...new Set([STAFF_GROUP, ...Object.keys(groups)])].map(n => `<option value="${esc(n)}">`).join('');
-  $('#grp-table').innerHTML = Object.keys(groups).sort().map(name => `<div class="grp"><b>${esc(name.toUpperCase())}</b>
-    ${groups[name].map(id => `<span class="chip">${esc(id)}<button data-grp="${esc(name)}" data-id="${esc(id)}" aria-label="Remove">✕</button></span>`).join('')}
-    </div>`).join('') || '<p class="dim">NO GROUPS YET</p>';
-}
-
-async function setMember(group, andrewId, remove) {
-  if (!group || !andrewId) { toast('GROUP AND ANDREW ID NEEDED', 'warn'); return; }
-  try {
-    catalog.groups = await api.setGroupMember(adminPin, group, andrewId, remove);
-    kv.set('catalog', catalog);
-    renderGroups();
-  } catch (err) { toast(err.message, 'bad'); }
-}
-
-function fillSettingsForm() {
-  const f = $('#form-settings');
-  fillLocationSelects();
-  for (const [k, v] of Object.entries(settings)) {
-    const el = f.elements[k];
-    if (!el) continue;
-    if (el.type === 'checkbox') el.checked = !!v; else el.value = v;
-  }
-}
-
-async function saveSettings(e) {
-  e.preventDefault();
-  const f = e.target;
-  const next = { ...settings };
-  for (const k of Object.keys(DEFAULTS)) {
-    const el = f.elements[k];
-    if (el) next[k] = el.type === 'checkbox' ? el.checked : el.value.trim();
-  }
-  const backendChanged = next.apiUrl !== settings.apiUrl || next.token !== settings.token;
-  settings = next;
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-  if (backendChanged) { api = makeApi(); await kv.set('catalog', null); lock(); }
-  $('#settings-msg').textContent = `SAVED ${new Date().toLocaleTimeString()}`;
-  renderStatus();
-  await loadCatalog();
-  outbox.flush();
-}
-
-async function addLocation() {
-  const label = $('#new-loc').value.trim();
-  if (!label || !adminPin) { toast(adminPin ? 'ENTER A NAME' : 'NEEDS SERVER + PIN', 'warn'); return; }
-  try {
-    catalog.locations = await api.addLocation(adminPin, label);
-    $('#new-loc').value = '';
-    fillLocationSelects();
-    toast(`LOCATION ADDED: ${label}`);
-  } catch (err) { toast(err.message, 'bad'); }
-}
-
-/** Item page: anyone can add a new item; editing, retiring and deleting need the admin PIN. */
-function openItem(serial) {
+/** Anyone can add a new item; editing, retiring and deleting need the admin PIN. */
+function openItem(serial, { serial: prefill, returnTo } = {}) {
   const it = serial ? itemBySerial(serial) : null;
-  editing = it ? it.serial : null;
+  editing = it ? normalizeSerial(it.serial) : null;
+  itemReturn = returnTo || currentView() || 'inv';
+  itemLabelled = !!prefill;
   const f = $('#form-item');
   f.reset();
   pendingPhoto = null;
   fillLocationSelects();
   $('#item-thumb').hidden = true;
-  $('#item-title').textContent = it ? `EDIT ${it.serial}` : 'ADD ITEM';
+  $('#item-title').textContent = it ? `EDIT ${editing}` : 'ADD ITEM';
   f.elements.serialNum.readOnly = !!it;
-  f.elements.serialNum.value = (it ? normalizeSerial(it.serial) : nextSerial(catalog.items)).slice(3);
+  f.elements.serialNum.value = (editing || prefill || nextSerial(catalog.items)).slice(3);
   if (it) {
     for (const k of ITEM_FIELDS) f.elements[k].value = it[k] || '';
     f.elements.retired.checked = it.status === 'retired';
     if (it.thumb) { $('#item-thumb').src = it.thumb; $('#item-thumb').hidden = false; }
   } else {
     f.elements.home_location.value = settings.location;
+    if (session) f.elements.added_by.value = session.user;
   }
   $('#added-by-wrap').hidden = !!it;
   $$('.admin-only').forEach(el => { el.hidden = !(it && adminPin); });
   $('#item-msg').textContent = '';
   updateSerialPreview();
   showView('item');
+}
+
+function leaveItem() {
+  if (itemReturn === 'session' && session) { showView('session'); renderSession(); }
+  else showView(itemReturn === 'session' ? 'home' : itemReturn);
 }
 
 function updateSerialPreview() {
@@ -725,7 +704,7 @@ async function saveItem(e) {
   item.serial = editing || normalizeSerial(`AL${f.elements.serialNum.value}`);
   if (!editing && itemBySerial(item.serial)) { msg.textContent = `${item.serial} IS ALREADY IN USE`; return; }
   item.groups = item.groups.toLowerCase();
-  const addedBy = f.elements.added_by.value.trim().toLowerCase().replace(/@.*/, '');
+  const addedBy = cleanId(f.elements.added_by.value);
   if (!editing && !adminPin && !addedBy) { msg.textContent = 'ENTER YOUR ANDREW ID'; f.elements.added_by.focus(); return; }
   msg.textContent = 'SAVING…';
   $('#btn-item-save').disabled = true;
@@ -745,11 +724,24 @@ async function saveItem(e) {
     sfx.ok();
     await loadCatalog();
     const serial = normalizeSerial(saved.serial);
+    if (itemReturn === 'session' && session) {
+      // Registered mid-session: put it on the list, ready to check out.
+      if (!itemLabelled) {
+        const r = await modal(`${serial} REGISTERED`, `<p>${esc(saved.name)} needs a label with <b>${serial}</b> on it.</p>
+          <p class="dim">Print one now, or write ${serial} on tape for now.</p>`,
+          [{ label: 'PRINT LABEL', value: 'label' }, { label: 'OK', value: 'ok', primary: true }]);
+        if (r.action === 'label') openLabels([serial], 'qr');
+      }
+      showView('session');
+      await sessionScan(serial, true);
+      toast(`${serial} REGISTERED`);
+      return;
+    }
     const r = await modal(`SAVED ${serial}`, `<p>${esc(saved.name)}</p><p class="dim">Stick its label on it so it can be scanned.</p>`,
       [{ label: 'PRINT LABEL', value: 'label' }, { label: editing ? 'DONE' : 'ADD ANOTHER', value: 'again' },
        { label: 'INVENTORY', value: 'inv', primary: true }]);
     if (r.action === 'label') { openLabels([serial], 'qr'); showView('inv'); }
-    else if (r.action === 'again' && !editing) openItem(null);
+    else if (r.action === 'again' && !editing) openItem(null, { returnTo: itemReturn });
     else showView('inv');
   } catch (err) {
     msg.textContent = `ERROR: ${err.message}`;
@@ -761,38 +753,22 @@ async function saveItem(e) {
 async function deleteItem() {
   const it = itemBySerial(editing);
   if (!it || !adminPin) return;
-  const r = await modal(`DELETE ${it.serial}?`,
+  const r = await modal(`DELETE ${editing}?`,
     `<p>${esc(it.name)} will be removed from the inventory. A copy is kept in the Logs tab and the serial can be reused.</p>
      <p class="dim">To keep the serial reserved instead, tick RETIRED and save.</p>`,
     [{ label: 'CANCEL', value: 'no' }, { label: 'DELETE', value: 'yes', primary: true }]);
   if (r.action !== 'yes') return;
   try {
-    await api.deleteItem(adminPin, it.serial);
-    toast(`DELETED ${it.serial}`);
+    await api.deleteItem(adminPin, editing);
+    toast(`DELETED ${editing}`);
     await loadCatalog();
     showView('inv');
   } catch (err) { toast(err.message, 'bad'); }
 }
 
-async function scanForItemPage() {
-  const code = await scanOnce();
-  if (!code) return;
-  const f = $('#form-item');
-  const hit = lookup(code);
-  if (hit?.item) {
-    if (adminPin) openItem(hit.serial);
-    else toast(`${hit.serial} IS ALREADY ${hit.item.name}`, 'warn');
-  } else if (hit && !editing) {
-    f.elements.serialNum.value = hit.serial.slice(3);
-    updateSerialPreview();
-  } else if (!hit) {
-    f.elements.alt_code.value = code;
-    toast('NOT AN AL- LABEL: SAVED AS ALT CODE');
-  }
-}
-
-/** One-off scan in a modal (used by the item editor). */
+/** One-off scan in a modal (used by the item page). */
 async function scanOnce() {
+  scanner.stop();
   const p = modal('SCAN CODE', `
     <div class="viewport" style="aspect-ratio:4/3"><video id="once-video" muted playsinline></video><div class="reticle"></div></div>
     <p class="row"><label class="small button">PHOTO<input id="once-file" type="file" accept="image/*" hidden></label></p>
@@ -811,6 +787,23 @@ async function scanOnce() {
   return r.action === 'ok' ? r.fields.code : null;
 }
 
+async function scanForItemPage() {
+  const code = await scanOnce();
+  if (!code) return;
+  const f = $('#form-item');
+  const hit = lookup(code);
+  if (hit?.item) {
+    if (adminPin) openItem(hit.serial, { returnTo: itemReturn });
+    else toast(`${hit.serial} IS ALREADY ${hit.item.name}`, 'warn');
+  } else if (hit && !editing) {
+    f.elements.serialNum.value = hit.serial.slice(3);
+    updateSerialPreview();
+  } else if (!hit) {
+    f.elements.alt_code.value = code;
+    toast('NOT AN AL- LABEL: SAVED AS ALT CODE');
+  }
+}
+
 function openLabels(serials, kind) {
   const u = new URL('labels.html', location.href);
   if (serials.length) u.searchParams.set('s', serials.join(','));
@@ -818,22 +811,140 @@ function openLabels(serials, kind) {
   window.open(u, '_blank');
 }
 
+// ------------------------------------------------------------------ SYS (admin)
+
+async function unlock() {
+  const pin = $('#pin').value.trim();
+  $('#pin-msg').textContent = '';
+  try {
+    await api.verifyPin(pin);
+    adminPin = pin;
+    localOnlyUnlock = false;
+  } catch (err) {
+    if (/bad_pin|pin_locked/.test(err.message)) { sfx.bad(); $('#pin-msg').textContent = err.message.toUpperCase(); return; }
+    // Backend unreachable or misconfigured: allow fixing kiosk settings only.
+    const r = await modal('BACKEND UNREACHABLE', `<p>${esc(err.message)}</p><p>Open kiosk settings only (everything else needs the server)?</p>`,
+      [{ label: 'CANCEL', value: 'no' }, { label: 'OPEN SETTINGS', value: 'yes', primary: true }]);
+    if (r.action !== 'yes') return;
+    adminPin = null;
+    localOnlyUnlock = true;
+  }
+  $('#pin').value = '';
+  $('#sys-locked').hidden = true;
+  $('#sys-open').hidden = false;
+  $$('.subtabs [data-sub="groups"], .subtabs [data-sub="labels"]').forEach(b => { b.disabled = localOnlyUnlock; });
+  openSub('settings');
+  fillSettingsForm();
+  bumpActivity();
+}
+
+function lock() {
+  adminPin = null;
+  localOnlyUnlock = false;
+  $('#sys-locked').hidden = false;
+  $('#sys-open').hidden = true;
+}
+
+function openSub(name) {
+  $$('.subtabs [data-sub]').forEach(b => b.classList.toggle('active', b.dataset.sub === name));
+  $$('[data-sub-panel]').forEach(p => p.classList.toggle('active', p.dataset.subPanel === name));
+  if (name === 'groups') renderGroups();
+}
+
+function renderGroups() {
+  const groups = catalog.groups || {};
+  $('#grp-table').innerHTML = Object.keys(groups).sort().map(name => `<div class="grp"><b>${esc(name.toUpperCase())}</b>
+    ${groups[name].map(id => `<span class="chip">${esc(id)}<button data-grp="${esc(name)}" data-id="${esc(id)}" aria-label="Remove">&#x2715;&#xFE0E;</button></span>`).join('')}
+    </div>`).join('') || '<p class="dim">NO GROUPS YET</p>';
+}
+
+async function setMember(group, andrewId, remove) {
+  if (!group || !andrewId) { toast('GROUP AND ANDREW ID NEEDED', 'warn'); return; }
+  try {
+    catalog.groups = await api.setGroupMember(adminPin, group, andrewId, remove);
+    kv.set('catalog', catalog);
+    renderGroups();
+  } catch (err) { toast(err.message, 'bad'); }
+}
+
+function fillSettingsForm() {
+  const f = $('#form-settings');
+  fillLocationSelects();
+  for (const [k, v] of Object.entries(settings)) {
+    const el = f.elements[k];
+    if (!el) continue;
+    if (el.type === 'checkbox') el.checked = !!v; else el.value = v;
+  }
+}
+
+async function submitSettings(e) {
+  e.preventDefault();
+  const f = e.target;
+  const next = { ...settings };
+  for (const k of Object.keys(DEFAULTS)) {
+    const el = f.elements[k];
+    if (el) next[k] = el.type === 'checkbox' ? el.checked : el.value.trim();
+  }
+  const backendChanged = next.apiUrl !== settings.apiUrl || next.token !== settings.token;
+  settings = next;
+  saveSettings();
+  if (backendChanged) { api = makeApi(); catalog = { items: [], locations: [], groups: {} }; await kv.set('catalog', null); lock(); }
+  $('#settings-msg').textContent = `SAVED ${new Date().toLocaleTimeString()}`;
+  renderStatus();
+  await loadCatalog();
+  outbox.flush();
+}
+
+async function addLocation() {
+  const label = $('#new-loc').value.trim();
+  if (!label || !adminPin) { toast(adminPin ? 'ENTER A NAME' : 'NEEDS SERVER + PIN', 'warn'); return; }
+  try {
+    catalog.locations = await api.addLocation(adminPin, label);
+    $('#new-loc').value = '';
+    fillLocationSelects();
+    toast(`LOCATION ADDED: ${label}`);
+  } catch (err) { toast(err.message, 'bad'); }
+}
+
 // ------------------------------------------------------------------ idle handling
 
 let lastActivity = Date.now();
+let idleTimer = null;
+
 function bumpActivity() {
   lastActivity = Date.now();
-  if ($('.rotor')?.dataset.mood === 'sleep') mascot.set('idle');
+  if (mascot.el.dataset.mood === 'sleep') mascot.set('idle');
 }
+
+function showIdle() {
+  let n = IDLE_COUNTDOWN;
+  $('#idle-count').textContent = n;
+  $('#idle').hidden = false;
+  sfx.bad();
+  idleTimer = setInterval(() => {
+    $('#idle-count').textContent = --n;
+    if (n <= 0) { hideIdle(); lock(); endSession(); }
+  }, 1000);
+}
+
+function hideIdle() {
+  clearInterval(idleTimer);
+  idleTimer = null;
+  $('#idle').hidden = true;
+}
+
 setInterval(() => {
   const idle = Date.now() - lastActivity;
-  if (flow && idle > FLOW_IDLE_MS) { toast('TIMED OUT'); goHome(); }
-  if (adminPin || localOnlyUnlock) { if (idle > 5 * 60_000) lock(); }
-  if (!flow && $('#view-home').classList.contains('active') && idle > SLEEP_MS) mascot.set('sleep');
-  const busy = $('#modal').open || ($('#view-item').classList.contains('active') && idle < 10 * FLOW_IDLE_MS);
-  if (!flow && !$('#view-home').classList.contains('active') && !$('#view-receipt').classList.contains('active')
-      && !busy && idle > 2 * FLOW_IDLE_MS) goHome();
-}, 5000);
+  const view = currentView();
+  if (view === 'home') {
+    if (idle > SLEEP_MS) mascot.set('sleep');
+    if (held.length && idle > 2 * 60_000) { held = []; renderHome(); }
+    if (adminPin && idle > IDLE_MS) lock();
+    return;
+  }
+  if (view === 'done' || idleTimer) return;
+  if (idle > IDLE_MS) showIdle();
+}, 2000);
 
 // ------------------------------------------------------------------ misc
 
@@ -849,65 +960,94 @@ function withTimeout(p, ms) {
   return Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
 }
 
-let wakeLock;
 async function keepAwake() {
-  try { wakeLock = await navigator.wakeLock?.request('screen'); } catch { /* not allowed yet */ }
+  try { await navigator.wakeLock?.request('screen'); } catch { /* not allowed yet */ }
 }
 
 function tickClock() {
   $('#clock').textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
+const TIPS = [
+  'HI! SCAN YOUR CMU ID TO START.',
+  'TAP ME FOR A BARREL ROLL!',
+  'YOU CAN SCAN ITEMS FIRST, THEN YOUR ID.',
+  'NO LABEL? REGISTER IT AFTER YOU SIGN IN.',
+  'LEAVE A NOTE WHEN YOU SHARE GEAR.',
+];
+let tip = 0;
+setInterval(() => {
+  if (currentView() !== 'home') return;
+  tip = (tip + 1) % TIPS.length;
+  $('#greet').textContent = TIPS[tip];
+}, 8000);
+
 // ------------------------------------------------------------------ wiring
 
-document.addEventListener('pointerdown', bumpActivity, { capture: true });
+document.addEventListener('pointerdown', () => { bumpActivity(); if (idleTimer) hideIdle(); }, { capture: true });
 document.addEventListener('keydown', bumpActivity, { capture: true });
-$$('[data-go]').forEach(b => b.addEventListener('click', () => startFlow(b.dataset.go)));
-$$('.tabs button').forEach(b => b.addEventListener('click', () => { sfx.click(); if (flow) flow = null; showView(b.dataset.view); }));
-$('#btn-cancel').addEventListener('click', goHome);
-$('#btn-skip-id').addEventListener('click', () => { flow.step = 'items'; renderFlow(); });
-$('#btn-confirm').addEventListener('click', confirmFlow);
-$('#btn-cam').addEventListener('click', () => (scanner.running ? stopCamera() : startCamera()));
+$$('.tabs button').forEach(b => b.addEventListener('click', () => {
+  sfx.click();
+  if (session && b.dataset.view !== 'home') session = null;
+  showView(b.dataset.view);
+}));
+$$('[data-view-go]').forEach(b => b.addEventListener('click', () => showView(b.dataset.viewGo)));
+$('#form-login').addEventListener('submit', (e) => { e.preventDefault(); sfx.ok(); startSession($('#login-id').value); });
+$('#btn-cam-start').addEventListener('click', startCamera);
 $('#btn-type').addEventListener('click', typeCode);
 $('#file-scan').addEventListener('change', (e) => { scanPhoto(e.target.files[0]); e.target.value = ''; });
-$('#cart').addEventListener('click', (e) => {
-  const s = e.target.closest('[data-remove]')?.dataset.remove;
-  if (s) { flow.cart = flow.cart.filter(x => x !== s); renderFlow(); }
+$('#btn-home-add').addEventListener('click', () => openItem(null, { returnTo: 'home' }));
+
+$('#list').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-target]');
+  const s = e.target.closest('[data-serial]')?.dataset.serial;
+  if (b && s) setTarget(s, b.dataset.target);
+});
+$('#btn-pick').addEventListener('click', pickFromList);
+$('#btn-new-item').addEventListener('click', () => openItem(null, { returnTo: 'session' }));
+$('#btn-note').addEventListener('click', addNote);
+$('#btn-for').addEventListener('click', checkoutFor);
+$('#btn-confirm').addEventListener('click', confirmSession);
+$('#btn-logout').addEventListener('click', async () => {
+  if (changes().length) {
+    const r = await modal('LEAVE WITHOUT SAVING?', '<p>Your changes haven\'t been confirmed.</p>',
+      [{ label: 'STAY', value: 'no', primary: true }, { label: 'LEAVE', value: 'yes' }]);
+    if (r.action !== 'yes') return;
+  }
+  endSession();
 });
 $('#btn-done').addEventListener('click', goHome);
+$('#btn-idle-stay').addEventListener('click', () => { bumpActivity(); hideIdle(); });
 
 $('#inv-search').addEventListener('input', renderInventory);
 $('#inv-filter').addEventListener('change', renderInventory);
 $('#inv-list').addEventListener('click', (e) => {
   const s = e.target.closest('[data-serial]')?.dataset.serial;
-  if (s) showItem(String(s).toUpperCase());
+  if (s) showItem(s);
 });
-
-$('#btn-unlock').addEventListener('click', unlock);
-$('#pin').addEventListener('keydown', (e) => { if (e.key === 'Enter') unlock(); });
-$('#btn-lock').addEventListener('click', lock);
-$$('.subtabs [data-sub]').forEach(b => b.addEventListener('click', () => openSub(b.dataset.sub)));
-$('#form-settings').addEventListener('submit', saveSettings);
-$('#btn-add-loc').addEventListener('click', addLocation);
-$('#btn-fullscreen').addEventListener('click', () => document.documentElement.requestFullscreen?.().catch(() => {}));
-$('#btn-sync').addEventListener('click', async () => { await outbox.flush(); await loadCatalog(); toast(outbox.size ? `${outbox.size} STILL QUEUED` : 'SYNCED'); });
-$('#btn-note').addEventListener('click', addNote);
-$('#btn-for').addEventListener('click', checkoutFor);
-$('#btn-add-item').addEventListener('click', () => openItem(null));
-$('#btn-home-add').addEventListener('click', () => openItem(null));
-$('#btn-mine-done').addEventListener('click', goHome);
-mascot.el.addEventListener('click', () => [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => beep(f, 60, 'triangle'), i * 70)));
+$('#btn-add-item').addEventListener('click', () => openItem(null, { returnTo: 'inv' }));
 $('#form-item').addEventListener('submit', saveItem);
 $('#form-item').elements.serialNum.addEventListener('input', updateSerialPreview);
 $('#item-photo').addEventListener('change', (e) => { pickItemPhoto(e.target.files[0]); e.target.value = ''; });
 $('#btn-item-scan').addEventListener('click', scanForItemPage);
 $('#btn-item-delete').addEventListener('click', deleteItem);
-$('#btn-item-back').addEventListener('click', () => showView('inv'));
+$('#btn-item-back').addEventListener('click', leaveItem);
 $('#btn-item-label').addEventListener('click', () => {
   const s = editing || normalizeSerial(`AL${$('#form-item').elements.serialNum.value}`);
   if (s) openLabels([s], 'qr');
 });
-$('#btn-grp-add').addEventListener('click', () => setMember($('#grp-name').value.trim().toLowerCase(), $('#grp-member').value.trim().toLowerCase(), false));
+
+$('#btn-unlock').addEventListener('click', unlock);
+$('#pin').addEventListener('keydown', (e) => { if (e.key === 'Enter') unlock(); });
+$('#btn-lock').addEventListener('click', lock);
+$('#btn-sys-back').addEventListener('click', goHome);
+$('#btn-sys-inv').addEventListener('click', () => showView('inv'));
+$$('.subtabs [data-sub]').forEach(b => b.addEventListener('click', () => openSub(b.dataset.sub)));
+$('#form-settings').addEventListener('submit', submitSettings);
+$('#btn-add-loc').addEventListener('click', addLocation);
+$('#btn-fullscreen').addEventListener('click', () => document.documentElement.requestFullscreen?.().catch(() => {}));
+$('#btn-sync').addEventListener('click', async () => { await outbox.flush(); await loadCatalog(); toast(outbox.size ? `${outbox.size} STILL QUEUED` : 'SYNCED'); });
+$('#btn-grp-add').addEventListener('click', () => setMember($('#grp-name').value.trim().toLowerCase(), cleanId($('#grp-member').value), false));
 $('#grp-table').addEventListener('click', (e) => {
   const b = e.target.closest('[data-grp]');
   if (b) setMember(b.dataset.grp, b.dataset.id, true);
@@ -916,10 +1056,23 @@ $('#btn-labels').addEventListener('click', () => {
   const serials = $('#label-serials').value.split(/[\s,]+/).map(s => normalizeSerial(typedSerial(s))).filter(Boolean);
   openLabels(serials, $('#label-kind').value);
 });
+mascot.el.addEventListener('click', sfx.whee);
+
+// Kiosk mode hides the tab bar; hold the title for 1.5 s to reach SYS.
+let pressTimer;
+$('#brand').addEventListener('pointerdown', () => { pressTimer = setTimeout(() => { sfx.click(); showView('sys'); }, 1500); });
+['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => $('#brand').addEventListener(ev, () => clearTimeout(pressTimer)));
 
 window.addEventListener('online', () => { renderStatus(); outbox.flush().then(loadCatalog); });
 window.addEventListener('offline', renderStatus);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake(); else scanner.stop(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    keepAwake();
+    if (['home', 'session'].includes(currentView())) startCamera();
+  } else {
+    scanner.stop();
+  }
+});
 
 setInterval(tickClock, 10_000);
 setInterval(() => outbox.flush(), 30_000);
@@ -929,5 +1082,6 @@ tickClock();
 keepAwake();
 mascot.set('idle');
 renderStatus();
+showView('home');
 loadCatalog().then(() => outbox.flush());
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

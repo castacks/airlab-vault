@@ -1,6 +1,6 @@
 // Offline shell: network first (so updates show up on the next load), cache when offline.
 // API calls (script.google.com) are never cached here; the app's outbox handles them.
-const CACHE = 'vault-v2';
+const CACHE = 'vault-v3';
 const SHELL = ['./', 'index.html', 'labels.html', 'poster.html', 'css/ui.css', 'js/app.js', 'js/api.js', 'js/scanner.js',
                'js/queue.js', 'js/mascot.js', 'js/store.js', 'manifest.webmanifest', 'icons/icon.svg'];
 const CDN = /^https:\/\/(cdn\.jsdelivr\.net|fonts\.googleapis\.com|fonts\.gstatic\.com)\//;
@@ -22,7 +22,8 @@ self.addEventListener('fetch', (e) => {
   if (url.origin !== location.origin && !CDN.test(request.url)) return;
   e.respondWith(caches.open(CACHE).then(async cache => {
     try {
-      const res = await fetch(request);
+      // no-cache: revalidate with the server so HTML, CSS and JS always come from the same deploy.
+      const res = await fetch(request, url.origin === location.origin ? { cache: 'no-cache' } : {});
       if (res.ok || res.type === 'opaque') cache.put(request, res.clone());
       return res;
     } catch (err) {
