@@ -1,29 +1,37 @@
 /**
- * AirLab Inventory — Apps Script backend.
+ * AirLab Vault — Apps Script backend.
  *
  * Deploy: Deploy → New deployment → Web app
  *   Execute as: Me        Who has access: Anyone
- * The kiosks call this URL without signing in; every request must carry a
- * kiosk token listed in the `Kiosks` tab. Admin actions additionally need the
- * admin PIN (hash in Script Properties). Run `setup()` once from the editor.
+ * Devices listed in the `Kiosks` tab send their token. Other devices are accepted as
+ * "unregistered" while the ALLOW_ANY_DEVICE script property isn't "false".
+ * Anyone may add new items (attributed to their Andrew ID); editing or removing existing items
+ * needs the admin PIN (hash in Script Properties). Run `setup()` once from the
+ * editor, and again after updating this file (it adds any new tabs/columns).
  *
- * Requests: GET  ?action=catalog&token=…            (cheap, cacheable)
+ * Requests: GET  ?action=catalog&token=…
  *           POST body = JSON text (Content-Type text/plain, avoids CORS preflight)
+ *
+ * Columns are found by header name, so extra columns added by hand in the sheet are fine.
  */
 
 const SHEETS = {
-  Items: ['serial', 'name', 'description', 'category', 'home_location', 'alt_code',
+  Items: ['serial', 'name', 'description', 'category', 'home_location', 'alt_code', 'groups',
           'status', 'current_holder', 'current_location', 'updated_at', 'last_action', 'last_by',
-          'photo_file_id', 'thumb'],
+          'photo_file_id', 'thumb', 'added_by'],
   Movements: ['timestamp', 'txn_id', 'kiosk_id', 'kiosk_location', 'action', 'serial',
-              'andrew_id', 'card_hash', 'client_time', 'note'],
+              'andrew_id', 'card_hash', 'client_time', 'note', 'for_andrew_id', 'user_note'],
   People: ['card_hash', 'andrew_id', 'display_name', 'first_seen'],
+  Groups: ['group', 'andrew_id', 'note'],
   Locations: ['location_id', 'label'],
   Kiosks: ['kiosk_id', 'token', 'default_location', 'last_seen'],
+  // Audit trail for admin changes (item edits, deletions, group changes). Never read by the app.
+  Logs: ['timestamp', 'event', 'serial', 'kiosk_id', 'details'],
 };
-// Serials are "AL-" + 8 digits; the prefix distinguishes our labels from other barcodes on an item.
+// Serials are "AL-<n>"; the prefix distinguishes our labels from other barcodes on an item.
 const SERIAL_PREFIX = 'AL-';
-const SERIAL_DIGITS = 8;
+// Members of this group may check out on behalf of someone else and ignore item group limits.
+const STAFF_GROUP = 'staff';
 
 // ---------------------------------------------------------------- entry points
 
@@ -53,30 +61,53 @@ function handle_(req) {
 }
 
 const ACTIONS = {
-  catalog: () => ({ items: catalog_(), locations: rows_('Locations'), serverTime: new Date().toISOString() }),
+  catalog: (req, kiosk) => ({
+    items: catalog_(), locations: rows_('Locations'), groups: groups_(),
+    kiosk: { id: kiosk.id, registered: kiosk.registered, default_location: kiosk.defaultLocation },
+    serverTime: new Date().toISOString(),
+  }),
   whois: (req) => ({ person: whois_(req.card) }),
   txn: (req, kiosk) => txn_(req.txn, kiosk),
   log: (req) => ({ movements: recent_(Number(req.limit) || 50, req.serial) }),
   photo: (req) => ({ dataUrl: photo_(req.serial) }),
+  addItem: (req, kiosk) => {
+    const by = cleanId_(req.item && req.item.added_by);
+    if (!by) throw new Error('added_by_required');
+    const item = Object.assign({}, req.item, { status: undefined, added_by: by });
+    return { item: saveItem_(item, req.photo, req.thumb, true, kiosk) };
+  },
   'admin.verify': (req) => { checkPin_(req.pin); return {}; },
-  'admin.saveItem': (req) => { checkPin_(req.pin); return { item: saveItem_(req.item, req.photo, req.thumb) }; },
+  'admin.saveItem': (req, kiosk) => {
+    checkPin_(req.pin);
+    return { item: saveItem_(req.item, req.photo, req.thumb, req.create, kiosk) };
+  },
+  'admin.deleteItem': (req, kiosk) => { checkPin_(req.pin); deleteItem_(req.serial, kiosk); return {}; },
   'admin.addLocation': (req) => { checkPin_(req.pin); return { locations: addLocation_(req.label) }; },
+  'admin.setGroupMember': (req, kiosk) => {
+    checkPin_(req.pin);
+    return { groups: setGroupMember_(req.group, req.andrew_id, req.remove, kiosk) };
+  },
 };
 
 // ---------------------------------------------------------------- auth
 
 function auth_(req) {
   const token = String(req.token || '');
-  if (!token) throw new Error('missing_token');
-  const sh = sheet_('Kiosks');
-  const data = sh.getDataRange().getValues();
-  for (let r = 1; r < data.length; r++) {
-    if (data[r][1] && String(data[r][1]) === token) {
-      sh.getRange(r + 1, 4).setValue(new Date());
-      return { id: String(data[r][0]), defaultLocation: String(data[r][2] || '') };
+  if (token) {
+    const t = table_('Kiosks');
+    for (let r = 1; r < t.data.length; r++) {
+      if (t.data[r][t.col.token] && String(t.data[r][t.col.token]) === token) {
+        t.sh.getRange(r + 1, t.col.last_seen + 1).setValue(new Date());
+        return { id: String(t.data[r][t.col.kiosk_id]), defaultLocation: String(t.data[r][t.col.default_location] || ''),
+                 registered: true };
+      }
     }
   }
-  throw new Error('bad_token');
+  if (PropertiesService.getScriptProperties().getProperty('ALLOW_ANY_DEVICE') === 'false') {
+    throw new Error(token ? 'bad_token' : 'missing_token');
+  }
+  const device = String(req.device || '').replace(/[^\w-]/g, '').slice(0, 24) || 'unknown';
+  return { id: 'unregistered:' + device, defaultLocation: '', registered: false };
 }
 
 function checkPin_(pin) {
@@ -90,16 +121,38 @@ function checkPin_(pin) {
   }
 }
 
-// ---------------------------------------------------------------- catalog / people
+// ---------------------------------------------------------------- catalog / people / groups
 
 function catalog_() {
   return rows_('Items').map(it => ({
-    serial: it.serial, name: it.name, description: it.description, category: it.category,
-    home_location: it.home_location, alt_code: it.alt_code, status: it.status || 'in',
-    holder: it.current_holder, location: it.current_location,
+    serial: normalizeSerial_(it.serial) || it.serial, name: it.name, description: it.description,
+    category: it.category, home_location: it.home_location, alt_code: it.alt_code, groups: it.groups,
+    status: it.status || 'in', holder: it.current_holder, location: it.current_location,
     updated_at: it.updated_at, last_action: it.last_action, last_by: it.last_by,
     thumb: it.thumb, hasPhoto: !!it.photo_file_id,
   }));
+}
+
+/** { groupName: [andrew_id, …] } */
+function groups_() {
+  const out = {};
+  rows_('Groups').forEach(g => {
+    const name = String(g.group).trim().toLowerCase();
+    const id = cleanId_(g.andrew_id);
+    if (name && id) (out[name] = out[name] || []).push(id);
+  });
+  return out;
+}
+
+function inGroup_(groups, group, andrewId) {
+  return !!andrewId && (groups[group] || []).indexOf(andrewId) >= 0;
+}
+
+/** Items with a non-empty `groups` cell are limited to members of those groups (and staff). */
+function mayTake_(groups, itemGroups, andrewId) {
+  const list = String(itemGroups || '').split(',').map(s => s.trim().toLowerCase()).filter(String);
+  if (!list.length || inGroup_(groups, STAFF_GROUP, andrewId)) return true;
+  return list.some(g => inGroup_(groups, g, andrewId));
 }
 
 function whois_(card) {
@@ -111,14 +164,10 @@ function whois_(card) {
 
 function registerCard_(card, andrewId) {
   const h = cardHash_(card);
-  const sh = sheet_('People');
-  const people = rows_('People');
-  const idx = people.findIndex(x => x.card_hash === h);
-  if (idx >= 0) {
-    sh.getRange(idx + 2, 2).setValue(andrewId);
-  } else {
-    sh.appendRow([h, andrewId, '', new Date()]);
-  }
+  const t = table_('People');
+  const r = t.data.findIndex((row, i) => i > 0 && row[t.col.card_hash] === h);
+  if (r > 0) t.sh.getRange(r + 1, t.col.andrew_id + 1).setValue(andrewId);
+  else append_('People', { card_hash: h, andrew_id: andrewId, first_seen: new Date() });
   return h;
 }
 
@@ -130,7 +179,7 @@ function cardHash_(card) {
 // ---------------------------------------------------------------- transactions
 
 /**
- * txn = { id, type: 'OUT'|'IN', location, card, andrew_id, items: [serial], client_time }
+ * txn = { id, type: 'OUT'|'IN', location, card, andrew_id, for_andrew_id, note, items: [serial], client_time }
  * Idempotent on txn.id so the kiosk's offline queue can safely retry.
  */
 function txn_(txn, kiosk) {
@@ -141,11 +190,12 @@ function txn_(txn, kiosk) {
   try {
     const mv = sheet_('Movements');
     if (mv.getLastRow() > 1 &&
-        mv.getRange(2, 2, mv.getLastRow() - 1, 1).createTextFinder(txn.id).matchEntireCell(true).findNext()) {
+        mv.getRange(2, colIndex_('Movements', 'txn_id') + 1, mv.getLastRow() - 1, 1)
+          .createTextFinder(txn.id).matchEntireCell(true).findNext()) {
       return { duplicate: true, warnings: [] };
     }
 
-    let andrewId = String(txn.andrew_id || '').trim().toLowerCase();
+    let andrewId = cleanId_(txn.andrew_id);
     let cardHash = '';
     if (txn.card) {
       if (andrewId) {
@@ -158,48 +208,60 @@ function txn_(txn, kiosk) {
     }
     if (type === 'OUT' && !andrewId && !cardHash) throw new Error('checkout_needs_person');
 
-    const itemsSh = sheet_('Items');
-    const items = itemsSh.getDataRange().getValues();
-    const col = indexOf_(SHEETS.Items);
+    const groups = groups_();
+    const forId = cleanId_(txn.for_andrew_id);
+    const warnings = [];
+    if (forId && !inGroup_(groups, STAFF_GROUP, andrewId)) {
+      warnings.push(andrewId + ' is not in "' + STAFF_GROUP + '"; logged as on behalf of ' + forId + ' anyway');
+    }
+    const holder = forId || andrewId || ('card:' + cardHash);
+
+    const t = table_('Items');
+    const c = t.col;
     const now = new Date();
     const location = String(txn.location || kiosk.defaultLocation || '');
-    const warnings = [];
     const rows = [];
 
-    txn.items.forEach(serial => {
-      serial = normalizeSerial_(serial) || String(serial).toUpperCase();
-      const r = items.findIndex((row, i) => i > 0 && normalizeSerial_(row[col.serial]) === serial);
-      let note = '';
+    txn.items.forEach(raw => {
+      const serial = normalizeSerial_(raw) || String(raw).toUpperCase();
+      const r = t.data.findIndex((row, i) => i > 0 && normalizeSerial_(row[c.serial]) === serial);
+      const notes = [];
       if (r < 0) {
         warnings.push(serial + ': unknown item (logged anyway)');
-        note = 'unknown_item';
+        notes.push('unknown_item');
       } else {
-        const row = items[r];
-        if (row[col.status] === 'retired') {
+        const row = t.data[r];
+        if (row[c.status] === 'retired') {
           warnings.push(serial + ': item is retired');
-          note = 'retired';
-        } else if (type === 'OUT' && row[col.status] === 'out') {
-          note = 'was_out_to:' + row[col.current_holder];
-        } else if (type === 'IN' && row[col.status] !== 'out') {
-          note = 'was_not_out';
+          notes.push('retired');
+        } else if (type === 'OUT' && row[c.status] === 'out') {
+          notes.push('was_out_to:' + row[c.current_holder]);
+        } else if (type === 'IN' && row[c.status] !== 'out') {
+          notes.push('was_not_out');
         }
-        if (row[col.status] !== 'retired') {
-          row[col.status] = type === 'OUT' ? 'out' : 'in';
-          row[col.current_holder] = type === 'OUT' ? (andrewId || 'card:' + cardHash) : '';
-          row[col.current_location] = location;
-          row[col.updated_at] = now;
-          row[col.last_action] = type;
-          row[col.last_by] = andrewId || (cardHash ? 'card:' + cardHash : '');
-          // status .. last_by are contiguous columns, so one write keeps the summary row current.
-          itemsSh.getRange(r + 1, col.status + 1, 1, 6).setValues([[row[col.status], row[col.current_holder],
-            row[col.current_location], now, row[col.last_action], row[col.last_by]]]);
+        if (type === 'OUT' && !mayTake_(groups, row[c.groups], forId || andrewId)) {
+          warnings.push(serial + ': limited to ' + row[c.groups]);
+          notes.push('not_in_group');
+        }
+        if (row[c.status] !== 'retired') {
+          setCells_(t, r, {
+            status: type === 'OUT' ? 'out' : 'in',
+            current_holder: type === 'OUT' ? holder : '',
+            current_location: location,
+            updated_at: now,
+            last_action: type,
+            last_by: andrewId || (cardHash ? 'card:' + cardHash : ''),
+          });
         }
       }
-      rows.push([now, txn.id, kiosk.id, location, type, serial, andrewId, cardHash,
-                 txn.client_time || '', note]);
+      rows.push({
+        timestamp: now, txn_id: txn.id, kiosk_id: kiosk.id, kiosk_location: location, action: type,
+        serial: serial, andrew_id: andrewId, card_hash: cardHash, client_time: txn.client_time || '',
+        note: notes.join(' '), for_andrew_id: forId, user_note: String(txn.note || '').slice(0, 500),
+      });
     });
 
-    mv.getRange(mv.getLastRow() + 1, 1, rows.length, rows[0].length).setValues(rows);
+    appendMany_('Movements', rows);
     return { duplicate: false, warnings: warnings, andrew_id: andrewId };
   } finally {
     lock.releaseLock();
@@ -210,12 +272,12 @@ function recent_(limit, serial) {
   const sh = sheet_('Movements');
   const n = sh.getLastRow() - 1;
   if (n < 1) return [];
-  const keys = SHEETS.Movements;
+  const header = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(h => String(h).trim());
   const take = serial ? n : Math.min(n, limit);
-  const vals = sh.getRange(sh.getLastRow() - take + 1, 1, take, keys.length).getValues();
+  const vals = sh.getRange(sh.getLastRow() - take + 1, 1, take, header.length).getValues();
   let out = vals.reverse().map(v => {
     const o = {};
-    keys.forEach((k, i) => { if (k !== 'card_hash') o[k] = v[i]; });
+    header.forEach((k, i) => { if (k && k !== 'card_hash') o[k] = v[i] instanceof Date ? v[i].toISOString() : v[i]; });
     return o;
   });
   if (serial) out = out.filter(m => normalizeSerial_(m.serial) === normalizeSerial_(serial));
@@ -224,62 +286,92 @@ function recent_(limit, serial) {
 
 // ---------------------------------------------------------------- admin
 
-function saveItem_(item, photoDataUrl, thumbDataUrl) {
+const EDITABLE = ['name', 'description', 'category', 'home_location', 'alt_code', 'groups'];
+
+function saveItem_(item, photoDataUrl, thumbDataUrl, create, kiosk) {
   if (!item || !item.name) throw new Error('item_needs_name');
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
-    const sh = sheet_('Items');
-    const data = sh.getDataRange().getValues();
-    const col = indexOf_(SHEETS.Items);
+    const t = table_('Items');
+    const c = t.col;
     let serial = item.serial ? normalizeSerial_(item.serial) : '';
     if (item.serial && !serial) throw new Error('bad_serial');
-    let r = serial ? data.findIndex((row, i) => i > 0 && normalizeSerial_(row[col.serial]) === serial) : -1;
-    if (!serial) serial = nextSerial_(data, col);
+    const r = serial ? t.data.findIndex((row, i) => i > 0 && normalizeSerial_(row[c.serial]) === serial) : -1;
+    if (create && r > 0) throw new Error('serial_in_use:' + serial);
+    if (!serial) serial = nextSerial_(t);
 
-    const row = r > 0 ? data[r].slice() : SHEETS.Items.map(() => '');
-    row[col.serial] = serial;
-    ['name', 'description', 'category', 'home_location', 'alt_code'].forEach(k => {
-      if (item[k] !== undefined) row[col[k]] = String(item[k]);
-    });
+    const vals = { serial: serial, updated_at: new Date() };
+    EDITABLE.forEach(k => { if (item[k] !== undefined) vals[k] = String(item[k]); });
     if (r < 0) {
-      row[col.status] = 'in';
-      row[col.current_location] = item.home_location || '';
+      vals.status = 'in';
+      vals.current_location = item.home_location || '';
+      if (item.added_by) vals.added_by = cleanId_(item.added_by);
     }
-    if (item.status === 'retired' || item.status === 'in') row[col.status] = item.status;
-    row[col.updated_at] = new Date();
+    if (item.status === 'retired' || (item.status === 'in' && r > 0 && t.data[r][c.status] === 'retired')) {
+      vals.status = item.status;
+    }
     if (photoDataUrl) {
-      const file = savePhoto_(serial, photoDataUrl);
-      if (row[col.photo_file_id]) {
-        try { DriveApp.getFileById(row[col.photo_file_id]).setTrashed(true); } catch (e) {}
-      }
-      row[col.photo_file_id] = file.getId();
+      const old = r > 0 ? t.data[r][c.photo_file_id] : '';
+      vals.photo_file_id = savePhoto_(serial, photoDataUrl).getId();
+      if (old) { try { DriveApp.getFileById(old).setTrashed(true); } catch (e) {} }
     }
-    if (thumbDataUrl) row[col.thumb] = thumbDataUrl;
+    if (thumbDataUrl) vals.thumb = thumbDataUrl;
 
-    if (r > 0) sh.getRange(r + 1, 1, 1, row.length).setValues([row]);
-    else sh.appendRow(row);
+    let rowIdx = r;
+    if (r > 0) {
+      setCells_(t, r, vals);
+    } else {
+      append_('Items', vals);
+      rowIdx = t.data.length;
+      t.data.push(t.header.map(h => (h in vals ? vals[h] : '')));
+    }
+    const summary = {};
+    EDITABLE.concat(['status']).forEach(k => { if (k in vals) summary[k] = vals[k]; });
+    if (vals.photo_file_id) summary.photo = 'updated';
+    if (vals.added_by) summary.added_by = vals.added_by;
+    log_(r > 0 ? 'item_updated' : 'item_created', serial, kiosk, summary);
+
     const out = {};
-    SHEETS.Items.forEach((k, i) => { out[k] = row[i]; });
+    t.header.forEach((h, i) => { if (h) out[h] = t.data[rowIdx][i]; });
     return out;
   } finally {
     lock.releaseLock();
   }
 }
 
-function nextSerial_(data, col) {
-  let max = 0;
-  for (let i = 1; i < data.length; i++) {
-    const s = normalizeSerial_(data[i][col.serial]);
-    if (s) max = Math.max(max, Number(s.slice(SERIAL_PREFIX.length)));
+/** Removes the row from Items (its serial becomes free again) and keeps a copy in Logs. */
+function deleteItem_(serial, kiosk) {
+  serial = normalizeSerial_(serial);
+  if (!serial) throw new Error('bad_serial');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const t = table_('Items');
+    const r = t.data.findIndex((row, i) => i > 0 && normalizeSerial_(row[t.col.serial]) === serial);
+    if (r < 0) throw new Error('no_such_item');
+    const copy = {};
+    t.header.forEach((h, i) => { if (h && h !== 'thumb') copy[h] = t.data[r][i]; });
+    log_('item_deleted', serial, kiosk, copy);
+    t.sh.deleteRow(r + 1);
+  } finally {
+    lock.releaseLock();
   }
-  return normalizeSerial_('AL' + (max + 1));
 }
 
-/** "al12", "AL00000012", "AL-00000012" -> "AL-00000012"; anything else -> null. */
+function nextSerial_(t) {
+  let max = 0;
+  for (let i = 1; i < t.data.length; i++) {
+    const s = normalizeSerial_(t.data[i][t.col.serial]);
+    if (s) max = Math.max(max, Number(s.slice(SERIAL_PREFIX.length)));
+  }
+  return SERIAL_PREFIX + (max + 1);
+}
+
+/** "al12", "AL0012", "AL-12" -> "AL-12"; anything else -> null. */
 function normalizeSerial_(raw) {
-  const m = String(raw || '').trim().toUpperCase().match(/^AL-?(\d{1,8})$/);
-  return m ? SERIAL_PREFIX + m[1].padStart(SERIAL_DIGITS, '0') : null;
+  const m = String(raw || '').trim().toUpperCase().match(/^AL-?0*(\d{1,8})$/);
+  return m ? SERIAL_PREFIX + Number(m[1]) : null;
 }
 
 function savePhoto_(serial, dataUrl) {
@@ -300,11 +392,29 @@ function addLocation_(label) {
   label = String(label || '').trim();
   if (!label) throw new Error('location_needs_label');
   const id = label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-  if (!rows_('Locations').some(l => l.location_id === id)) sheet_('Locations').appendRow([id, label]);
+  if (!rows_('Locations').some(l => l.location_id === id)) append_('Locations', { location_id: id, label: label });
   return rows_('Locations');
 }
 
-// ---------------------------------------------------------------- helpers
+function setGroupMember_(group, andrewId, remove, kiosk) {
+  group = String(group || '').trim().toLowerCase();
+  andrewId = cleanId_(andrewId);
+  if (!group || !andrewId) throw new Error('group_and_andrew_id_required');
+  const t = table_('Groups');
+  const r = t.data.findIndex((row, i) => i > 0 && String(row[t.col.group]).trim().toLowerCase() === group &&
+                                          cleanId_(row[t.col.andrew_id]) === andrewId);
+  if (remove && r > 0) t.sh.deleteRow(r + 1);
+  if (!remove && r < 0) append_('Groups', { group: group, andrew_id: andrewId });
+  log_(remove ? 'group_member_removed' : 'group_member_added', '', kiosk, { group: group, andrew_id: andrewId });
+  return groups_();
+}
+
+function log_(event, serial, kiosk, details) {
+  append_('Logs', { timestamp: new Date(), event: event, serial: serial || '', kiosk_id: kiosk ? kiosk.id : '',
+                    details: JSON.stringify(details || {}) });
+}
+
+// ---------------------------------------------------------------- sheet helpers
 
 function ss_() {
   const id = PropertiesService.getScriptProperties().getProperty('SHEET_ID');
@@ -317,20 +427,53 @@ function sheet_(name) {
   return sh;
 }
 
+/** Whole tab plus a header-name → column-index map. */
+function table_(name) {
+  const sh = sheet_(name);
+  const data = sh.getDataRange().getValues();
+  const header = data[0].map(h => String(h).trim());
+  const col = {};
+  header.forEach((h, i) => { if (h && !(h in col)) col[h] = i; });
+  SHEETS[name].forEach(k => { if (!(k in col)) throw new Error('missing_column:' + name + '.' + k + ' (run setup)'); });
+  return { sh: sh, data: data, header: header, col: col };
+}
+
+function colIndex_(name, key) {
+  return table_(name).col[key];
+}
+
 function rows_(name) {
   const data = sheet_(name).getDataRange().getValues();
-  const keys = data[0];
+  const keys = data[0].map(h => String(h).trim());
   return data.slice(1).filter(r => r[0] !== '').map(r => {
     const o = {};
-    keys.forEach((k, i) => { o[k] = r[i] instanceof Date ? r[i].toISOString() : r[i]; });
+    keys.forEach((k, i) => { if (k) o[k] = r[i] instanceof Date ? r[i].toISOString() : r[i]; });
     return o;
   });
 }
 
-function indexOf_(keys) {
-  const o = {};
-  keys.forEach((k, i) => { o[k] = i; });
-  return o;
+function setCells_(t, r, vals) {
+  Object.keys(vals).forEach(k => {
+    if (!(k in t.col)) return;
+    t.data[r][t.col[k]] = vals[k];
+    t.sh.getRange(r + 1, t.col[k] + 1).setValue(vals[k]);
+  });
+}
+
+function append_(name, obj) {
+  appendMany_(name, [obj]);
+}
+
+function appendMany_(name, objs) {
+  if (!objs.length) return;
+  const sh = sheet_(name);
+  const header = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(h => String(h).trim());
+  const rows = objs.map(o => header.map(h => (h && h in o ? o[h] : '')));
+  sh.getRange(sh.getLastRow() + 1, 1, rows.length, header.length).setValues(rows);
+}
+
+function cleanId_(s) {
+  return String(s || '').trim().toLowerCase().replace(/@.*/, '');
 }
 
 function photoFolder_() {
@@ -351,9 +494,9 @@ function json_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
 
-// ---------------------------------------------------------------- one-time setup (run from editor)
+// ---------------------------------------------------------------- setup (run from editor)
 
-/** Creates tabs, a salt, a first kiosk token and an admin PIN. Safe to re-run. */
+/** Creates missing tabs and appends missing columns; sets salt, PIN and first kiosks. Safe to re-run. */
 function setup() {
   const ss = ss_();
   const props = PropertiesService.getScriptProperties();
@@ -363,15 +506,22 @@ function setup() {
     if (!sh) sh = ss.insertSheet(name);
     if (sh.getLastRow() === 0) {
       sh.appendRow(SHEETS[name]);
-      sh.setFrozenRows(1);
-      sh.getRange(1, 1, 1, SHEETS[name].length).setFontWeight('bold');
+    } else {
+      const have = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(h => String(h).trim());
+      const missing = SHEETS[name].filter(k => have.indexOf(k) < 0);
+      if (missing.length) sh.getRange(1, have.length + 1, 1, missing.length).setValues([missing]);
     }
+    sh.setFrozenRows(1);
+    sh.getRange(1, 1, 1, sh.getLastColumn()).setFontWeight('bold');
   });
   if (!props.getProperty('SALT')) props.setProperty('SALT', Utilities.getUuid());
   if (sheet_('Locations').getLastRow() < 2) addLocation_('AirLab Main');
   if (sheet_('Kiosks').getLastRow() < 2) {
-    ['kiosk-1', 'kiosk-2'].forEach(k => sheet_('Kiosks').appendRow([k, Utilities.getUuid().slice(0, 8), 'airlab-main', '']));
+    ['kiosk-1', 'kiosk-2'].forEach(k => append_('Kiosks', {
+      kiosk_id: k, token: Utilities.getUuid().slice(0, 8), default_location: rows_('Locations')[0].location_id,
+    }));
   }
+  if (!props.getProperty('ALLOW_ANY_DEVICE')) props.setProperty('ALLOW_ANY_DEVICE', 'true');
   if (!props.getProperty('ADMIN_PIN_HASH')) {
     const pin = String(Math.floor(100000 + Math.random() * 900000));
     props.setProperty('ADMIN_PIN_HASH', sha256_(props.getProperty('SALT') + ':pin:' + pin));
@@ -386,4 +536,14 @@ function setAdminPin() {
   const pin = 'CHANGE_ME';
   const props = PropertiesService.getScriptProperties();
   props.setProperty('ADMIN_PIN_HASH', sha256_(props.getProperty('SALT') + ':pin:' + pin));
+}
+
+/** Only registered kiosks (tokens in the Kiosks tab) may use the app after running this. */
+function requireRegisteredDevices() {
+  PropertiesService.getScriptProperties().setProperty('ALLOW_ANY_DEVICE', 'false');
+}
+
+/** Undo requireRegisteredDevices(). */
+function allowAnyDevice() {
+  PropertiesService.getScriptProperties().setProperty('ALLOW_ANY_DEVICE', 'true');
 }
