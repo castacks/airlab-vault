@@ -201,6 +201,8 @@ body.kiosk .crt { grid-template-rows: auto 1fr; }
 .idle-box button { color: var(--warn); border-color: var(--warn); }
 
 /* ---- forms ---- */
+.page-head { display: flex; align-items: center; gap: 14px; margin-bottom: 6px; }
+.page-head h2 { margin: 0; }
 .serial-row { align-items: center; flex-wrap: nowrap; }
 .serial-row .prefix { font: 32px var(--font-big); color: var(--fg); }
 .serial-row input { flex: 0 1 140px; font: 28px var(--font-big); }

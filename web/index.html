@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=VT323&family=Share+Tech+Mono&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/ui.css?v=6">
+  <link rel="stylesheet" href="css/ui.css?v=7">
 </head>
 <body>
 <div class="crt">
@@ -121,7 +121,10 @@
     <!-- ITEM (add / edit) -->
     <section id="view-item" class="view">
       <form id="form-item" class="panel" autocomplete="off">
-        <h2 id="item-title">ADD ITEM</h2>
+        <div class="page-head">
+          <button type="button" id="btn-item-back" class="small ghost">&#9664;&#xFE0E; BACK</button>
+          <h2 id="item-title">ADD ITEM</h2>
+        </div>
         <label>SERIAL
           <span class="row serial-row">
             <span class="prefix">AL-</span>
@@ -150,7 +153,6 @@
           <button id="btn-item-save" class="small primary">SAVE</button>
           <button type="button" id="btn-item-label" class="small">PRINT LABEL</button>
           <button type="button" id="btn-item-delete" class="small ghost danger admin-only">DELETE</button>
-          <button type="button" id="btn-item-back" class="small ghost">BACK</button>
         </div>
         <p id="item-msg" class="dim"></p>
         <datalist id="cat-list"></datalist>
@@ -251,6 +253,6 @@
   </div>
   <div id="toast" class="toast"></div>
 </div>
-<script type="module" src="js/app.js?v=6"></script>
+<script type="module" src="js/app.js?v=7"></script>
 </body>
 </html>
