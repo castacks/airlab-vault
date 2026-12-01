@@ -28,12 +28,39 @@
     <!-- HOME -->
     <section id="view-home" class="view active">
       <div class="home">
-        <div id="mascot" class="mascot"></div>
-        <div class="home-actions">
-          <p class="greet" id="greet">READY. TAKING SOMETHING OR BRINGING IT BACK?</p>
-          <button class="big" data-go="OUT">▶ CHECK OUT</button>
-          <button class="big" data-go="IN">◀ CHECK IN</button>
-          <p class="hint dim">Look up any item or who has it in the INV tab.</p>
+        <div class="home-hero">
+          <div class="bubble" id="greet">HI! TAKING SOMETHING OR BRINGING IT BACK?</div>
+          <div id="mascot" class="mascot"></div>
+        </div>
+        <div class="home-main">
+          <h1 class="welcome">WELCOME TO THE <span>VAULT</span></h1>
+          <div class="tiles">
+            <button class="tile tile-out" data-go="OUT">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M8 14h4l5 20h20l5-14H15"/><circle cx="20" cy="40" r="3"/><circle cx="34" cy="40" r="3"/><path d="M28 6v14m-6-6 6 6 6-6"/></svg>
+              <b>CHECK OUT</b><small>Take items from the lab</small>
+            </button>
+            <button class="tile tile-in" data-go="IN">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M8 14h4l5 20h20l5-14H15"/><circle cx="20" cy="40" r="3"/><circle cx="34" cy="40" r="3"/><path d="M28 20V6m-6 6 6-6 6 6"/></svg>
+              <b>RETURN</b><small>Bring items back</small>
+            </button>
+            <button class="tile" data-go="MINE">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="10" width="36" height="28" rx="4"/><circle cx="18" cy="22" r="5"/><path d="M10 34c2-5 14-5 16 0M30 20h8M30 27h6"/></svg>
+              <b>MY ITEMS</b><small>What do I have out?</small>
+            </button>
+            <button class="tile" data-go="FIND">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="20" cy="20" r="12"/><path d="M29 29l11 11"/></svg>
+              <b>FIND ITEM</b><small>Scan or search: who has it?</small>
+            </button>
+            <button class="tile tile-wide" id="btn-home-add">
+              <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 10v28M10 24h28"/></svg>
+              <b>ADD NEW ITEM</b><small>Something without an AL- label</small>
+            </button>
+          </div>
+          <ol class="howto">
+            <li><span>1</span> SCAN YOUR CMU ID<br><em>or type your Andrew ID</em></li>
+            <li><span>2</span> SCAN EACH ITEM'S<br><em>AL- label</em></li>
+            <li><span>3</span> TAP CONFIRM<br><em>that's it</em></li>
+          </ol>
         </div>
       </div>
     </section>
@@ -93,6 +120,18 @@
       </div>
     </section>
 
+    <!-- MY ITEMS -->
+    <section id="view-mine" class="view">
+      <h2 id="mine-title"></h2>
+      <ul id="mine-list" class="cart mine-list"></ul>
+      <div class="row">
+        <button id="btn-mine-return" class="small primary">RETURN THESE</button>
+        <button id="btn-mine-done" class="small ghost">DONE</button>
+      </div>
+      <h3 class="dim">RECENT ACTIVITY</h3>
+      <table class="log"><tbody id="mine-history"></tbody></table>
+    </section>
+
     <!-- INVENTORY -->
     <section id="view-inv" class="view">
       <div class="inv-head">
@@ -122,7 +161,7 @@
         <label>DESCRIPTION <textarea name="description" rows="2"></textarea></label>
         <div class="row">
           <label>CATEGORY <input name="category" list="cat-list"></label>
-          <label>HOME <select name="home_location"></select></label>
+          <label>LOCATION <select name="home_location"></select></label>
         </div>
         <div class="row">
           <label>GROUPS <input name="groups" list="grp-list" placeholder="blank = anyone (e.g. pilots, staff)" autocapitalize="none"></label>

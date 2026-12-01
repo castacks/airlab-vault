@@ -111,45 +111,130 @@ label.check input { width: 26px; min-height: 26px; accent-color: var(--fg); }
 .row > label, .row > input { flex: 1 1 180px; }
 .row.end { justify-content: end; }
 
-/* ---- home ---- */
-.home { display: grid; grid-template-columns: 1fr 1fr; gap: 30px; align-items: center; height: 100%; max-width: 1100px; margin: 0 auto; }
-.greet { font: 26px var(--font-big); min-height: 2.6em; }
-.hint { font-size: 15px; }
-.mascot svg { width: 100%; max-height: 52vh; display: block; color: var(--fg); filter: drop-shadow(var(--glow)); }
+/* ---- home (self-checkout style) ---- */
+.home { display: grid; grid-template-columns: minmax(220px, 1fr) 2fr; gap: 28px; align-items: center; min-height: 100%; max-width: 1200px; margin: 0 auto; }
+.home-hero { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.bubble {
+  position: relative; border: 2px solid var(--fg); border-radius: 14px; padding: 10px 14px;
+  font: 22px/1.15 var(--font-big); text-align: center; background: rgb(0 0 0 / .35); max-width: 300px;
+}
+.bubble::after {
+  content: ''; position: absolute; left: 50%; bottom: -12px; width: 18px; height: 18px; transform: translateX(-50%) rotate(45deg);
+  border-right: 2px solid var(--fg); border-bottom: 2px solid var(--fg); background: var(--bg-2);
+}
+.welcome { font: 400 46px/1 var(--font-big); letter-spacing: .08em; margin: 0 0 14px; }
+.welcome span { background: var(--fg); color: var(--bg); text-shadow: none; padding: 0 .25em; }
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.tile {
+  display: grid; grid-template-columns: 56px 1fr; grid-template-rows: auto auto; column-gap: 12px; text-align: left;
+  justify-content: stretch; align-items: center; min-height: 104px; padding: 12px 16px; border-width: 3px;
+  box-shadow: inset 0 0 22px var(--fg-faint), 0 0 10px var(--fg-faint);
+}
+.tile svg { grid-row: 1 / 3; width: 52px; height: 52px; fill: none; stroke: currentColor; stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; }
+.tile b { font: 400 36px/1 var(--font-big); letter-spacing: .1em; align-self: end; }
+.tile small { color: var(--fg-dim); font-size: 14px; letter-spacing: .04em; align-self: start; }
+.tile:active small { color: var(--bg); }
+.tile-out { background: rgb(var(--ph) / .16); min-height: 140px; }
+.tile-in { --ph: 255 196 64; color: rgb(var(--ph)); border-color: rgb(var(--ph)); background: rgb(var(--ph) / .12); min-height: 140px; }
+.tile-in small { color: rgb(var(--ph) / .7); }
+.tile-in:active { background: rgb(var(--ph)); }
+.tile-wide { grid-column: 1 / -1; min-height: 72px; border-style: dashed; }
+.tile-wide b { font-size: 28px; }
+.howto { list-style: none; display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; padding: 0; margin: 16px 0 0; }
+.howto li { border: 1px solid var(--fg-faint); padding: 8px 10px; font-size: 14px; letter-spacing: .06em; display: grid; grid-template-columns: auto 1fr; column-gap: 10px; align-items: center; }
+.howto li span { grid-row: 1 / 3; font: 36px var(--font-big); width: 40px; height: 40px; display: grid; place-items: center; border: 2px solid var(--fg); border-radius: 50%; }
+.howto em { color: var(--fg-dim); font-style: normal; }
+.mascot svg { width: 100%; max-height: 46vh; display: block; color: var(--fg); filter: drop-shadow(var(--glow)); }
 .small-mascot svg { max-height: 30vh; }
+.mine-list { max-height: 50vh; margin-bottom: 12px; }
 
 /* ---- mascot ---- */
-.rotor .stroke { fill: none; stroke: currentColor; stroke-width: 5; stroke-linecap: round; }
+.rotor { overflow: visible; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.rotor .stroke { fill: none; stroke: currentColor; stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; }
+.rotor .stroke-thin { fill: none; stroke: currentColor; stroke-width: 4; stroke-linecap: round; }
 .rotor .fill { fill: currentColor; }
-.rotor .shell { fill: var(--bg); stroke: currentColor; stroke-width: 5; }
-.rotor .blade { fill: rgb(var(--ph) / .35); stroke: currentColor; stroke-width: 2; }
-.rotor .cap-text { fill: var(--bg); font: 700 13px var(--font); text-anchor: middle; text-shadow: none; }
-.rotor .zzz text { fill: currentColor; font: 20px var(--font-big); }
-.rotor .beam { fill: rgb(var(--ph) / .18); opacity: 0; }
-.rotor .prop { animation: spin .16s linear infinite; transform-box: fill-box; transform-origin: center; }
-.rotor .body-group { animation: hover 2.4s ease-in-out infinite; transform-origin: 120px 110px; }
-.rotor .scarf-tail { animation: flap .6s ease-in-out infinite alternate; transform-box: fill-box; transform-origin: top left; }
-.rotor .mouth, .rotor .zzz { display: none; }
-.rotor .eye { animation: blink 5s infinite; transform-box: fill-box; transform-origin: center; }
-.rotor[data-mood="idle"] .mouth-happy, .rotor:not([data-mood]) .mouth-happy { display: block; }
+.rotor .rivet, .rotor .glint { fill: var(--bg); }
+.rotor .glass { fill: var(--bg); }
+.rotor .liquid-fill { fill: rgb(var(--ph) / .28); }
+.rotor .swirl { fill: none; stroke: currentColor; stroke-width: 3.5; stroke-linecap: round; opacity: .85; }
+.rotor .bubbles circle { fill: currentColor; opacity: 0; }
+.rotor .shine { fill: none; stroke: rgb(var(--ph) / .45); stroke-width: 4; stroke-linecap: round; }
+.rotor .eye { fill: var(--bg); stroke: currentColor; stroke-width: 4; }
+.rotor .cheek { fill: rgb(var(--ph) / .3); }
+.rotor .scarf-text { fill: var(--bg); font: 700 7.5px var(--font); text-anchor: middle; letter-spacing: .08em; text-shadow: none; }
+.rotor .disc { fill: rgb(var(--ph) / .10); stroke: rgb(var(--ph) / .35); stroke-width: 1.5; stroke-dasharray: 6 5; }
+.rotor .shadow { fill: rgb(var(--ph) / .18); transform-box: fill-box; transform-origin: center; animation: shadow 2.6s ease-in-out infinite; }
+.rotor .zzz text { fill: currentColor; font: 22px var(--font-big); }
+.rotor .beam { fill: rgb(var(--ph) / .16); opacity: 0; transform-origin: 120px 194px; }
+.rotor .mouth, .rotor .zzz, .rotor .brow, .rotor .steam, .rotor .closed { display: none; }
+.rotor .mouth-grin { fill: currentColor; }
+.rotor .mouth-oh { fill: var(--bg); stroke: currentColor; stroke-width: 4; }
+
+.rotor .body-group { transform-origin: 120px 130px; animation: hover 2.6s ease-in-out infinite; }
+.rotor .blade-wrap .blade { transform-box: fill-box; transform-origin: center; animation: blade .14s linear infinite; }
+.rotor .liquid { animation: slosh 3s ease-in-out infinite alternate; }
+.rotor .swirls { transform-box: fill-box; transform-origin: center; animation: swirl 7s linear infinite; }
+.rotor .bubbles circle { animation: bubble 2.8s ease-in infinite; }
+.rotor .bubbles circle:nth-child(2) { animation-delay: .9s; }
+.rotor .bubbles circle:nth-child(3) { animation-delay: 1.7s; }
+.rotor .scarf-tail { transform-box: fill-box; transform-origin: top left; animation: flap .5s ease-in-out infinite alternate; }
+.rotor .eye-l, .rotor .eye-r, .rotor .pupils { transform-box: fill-box; transform-origin: center; }
+.rotor .face { animation: blink 5.5s infinite; transform-origin: 120px 132px; }
+.rotor .arm-l { transform-origin: 80px 150px; animation: sway 2.6s ease-in-out infinite; }
+.rotor .arm-r { transform-origin: 160px 150px; animation: sway 2.6s ease-in-out infinite reverse; }
+
+.rotor:not([data-mood]) .mouth-happy, .rotor[data-mood="idle"] .mouth-happy { display: block; }
 .rotor[data-mood="scan"] .mouth-oh { display: block; }
-.rotor[data-mood="scan"] .beam { opacity: 1; animation: sweep 1.2s ease-in-out infinite alternate; transform-origin: 120px 170px; }
-.rotor[data-mood="happy"] .mouth-happy { display: block; }
-.rotor[data-mood="happy"] .body-group { animation: loop 1s ease-in-out 1, hover 2.4s 1s ease-in-out infinite; }
-.rotor[data-mood="error"] .mouth-flat { display: block; }
-.rotor[data-mood="error"] .body-group { animation: wobble .5s ease-in-out 3; }
+.rotor[data-mood="scan"] .beam { opacity: 1; animation: sweep 1.2s ease-in-out infinite alternate; }
+.rotor[data-mood="scan"] .pupils { animation: look 2.4s ease-in-out infinite; }
+.rotor[data-mood="happy"] .mouth-grin, .rotor[data-mood="happy"] .brow { display: block; }
+.rotor[data-mood="happy"] .blade-wrap .blade { animation-duration: .07s; }
+.rotor[data-mood="happy"] .bubbles circle { animation-duration: 1s; }
+.rotor[data-mood="happy"] .arm-l, .rotor[data-mood="happy"] .arm-r { animation: cheer .35s ease-in-out infinite alternate; }
 .rotor[data-mood="error"] { color: var(--warn); }
+.rotor[data-mood="error"] .mouth-flat, .rotor[data-mood="error"] .brow, .rotor[data-mood="error"] .steam { display: block; }
+.rotor[data-mood="error"] .brow-l { transform: rotate(14deg); transform-box: fill-box; transform-origin: center; }
+.rotor[data-mood="error"] .brow-r { transform: rotate(-14deg); transform-box: fill-box; transform-origin: center; }
+.rotor[data-mood="error"] .body-group { animation: wobble .45s ease-in-out 3; }
+.rotor[data-mood="error"] .steam { animation: steam 1s ease-out infinite; }
 .rotor[data-mood="sleep"] .mouth-flat, .rotor[data-mood="sleep"] .zzz { display: block; }
-.rotor[data-mood="sleep"] .prop { animation: none; }
-.rotor[data-mood="sleep"] .body-group { animation: none; transform: translateY(18px); }
-.rotor[data-mood="sleep"] .eye { transform: scaleY(.15); animation: none; }
-@keyframes spin { 50% { transform: scaleX(.25) } }
-@keyframes hover { 50% { transform: translateY(-8px) } }
-@keyframes flap { to { transform: rotate(10deg) } }
-@keyframes blink { 0%, 96%, 100% { transform: scaleY(1) } 98% { transform: scaleY(.1) } }
+.rotor[data-mood="sleep"] .blade-wrap .blade, .rotor[data-mood="sleep"] .scarf-tail, .rotor[data-mood="sleep"] .bubbles circle,
+.rotor[data-mood="sleep"] .arm-l, .rotor[data-mood="sleep"] .arm-r { animation: none; }
+.rotor[data-mood="sleep"] .disc { opacity: 0; }
+.rotor[data-mood="sleep"] .body-group { animation: none; transform: translateY(28px); }
+.rotor[data-mood="sleep"] .shadow { animation: none; transform: scale(1.15); }
+.rotor[data-mood="sleep"] .face { animation: none; }
+.rotor[data-mood="sleep"] .eye-l, .rotor[data-mood="sleep"] .eye-r, .rotor[data-mood="sleep"] .pupils { display: none; }
+.rotor[data-mood="sleep"] .closed { display: block; }
+.rotor[data-mood="sleep"] .zzz text { animation: zzz 2.4s ease-in-out infinite; }
+.rotor[data-mood="sleep"] .zzz text:nth-child(2) { animation-delay: .4s; }
+.rotor[data-mood="sleep"] .zzz text:nth-child(3) { animation-delay: .8s; }
+
+/* tricks (class added for a moment by mascot.js) */
+.rotor.roll .body-group { animation: roll 1s cubic-bezier(.45,.05,.4,1) 1; }
+.rotor.roll .blade-wrap .blade { animation-duration: .06s; }
+.rotor.flip .body-group { animation: flip 1.1s ease-in-out 1; }
+.rotor.wave .arm-r { animation: wave .3s ease-in-out 5 alternate; }
+.rotor.look .pupils { animation: look 1.6s ease-in-out 1; }
+
+@keyframes blade { 0%, 100% { transform: scaleX(1) } 50% { transform: scaleX(.06) } }
+@keyframes hover { 50% { transform: translateY(-9px) } }
+@keyframes shadow { 50% { transform: scale(.82); opacity: .6 } }
+@keyframes slosh { from { transform: translateX(-18px) } to { transform: translateX(6px) } }
+@keyframes swirl { to { transform: rotate(360deg) } }
+@keyframes bubble { 0% { transform: translateY(0); opacity: 0 } 15% { opacity: .9 } 100% { transform: translateY(-46px); opacity: 0 } }
+@keyframes flap { to { transform: rotate(12deg) } }
+@keyframes blink { 0%, 95%, 100% { transform: scaleY(1) } 97% { transform: scaleY(.92) } }
+@keyframes sway { 50% { transform: rotate(6deg) } }
+@keyframes cheer { from { transform: rotate(-20deg) } to { transform: rotate(14deg) } }
+@keyframes wave { from { transform: rotate(-8deg) } to { transform: rotate(-38deg) } }
+@keyframes look { 0%, 100% { transform: translateX(0) } 30% { transform: translateX(-5px) } 70% { transform: translateX(5px) } }
 @keyframes sweep { from { transform: rotate(-14deg) } to { transform: rotate(14deg) } }
-@keyframes loop { 0% { transform: rotate(0) } 100% { transform: rotate(360deg) } }
-@keyframes wobble { 25% { transform: rotate(-8deg) } 75% { transform: rotate(8deg) } }
+@keyframes roll { 0% { transform: translateY(0) rotate(0) } 40% { transform: translateY(-34px) rotate(200deg) } 100% { transform: translateY(0) rotate(360deg) } }
+@keyframes flip { 0% { transform: translateY(0) scaleY(1) } 30% { transform: translateY(-30px) scaleY(1) } 55% { transform: translateY(-36px) scaleY(-1) } 80% { transform: translateY(-10px) scaleY(1) } 100% { transform: translateY(0) } }
+@keyframes wobble { 25% { transform: rotate(-9deg) } 75% { transform: rotate(9deg) } }
+@keyframes steam { from { transform: translateY(0); opacity: 1 } to { transform: translateY(-18px); opacity: 0 } }
+@keyframes zzz { 50% { transform: translateY(-6px); opacity: .5 } }
 
 /* ---- flow ---- */
 .steps { display: flex; gap: 6px; margin-bottom: 8px; }
@@ -256,8 +341,20 @@ dialog img.photo { width: 100%; max-height: 50vh; object-fit: contain; border: 1
   .topbar .status { font-size: 18px; gap: 8px; }
   #clock, .brand .dim { display: none; }
   .view { padding: 12px; }
-  .home { grid-template-columns: 1fr; gap: 0; align-content: start; }
-  .mascot svg { max-height: 26vh; }
+  .home { grid-template-columns: 1fr; gap: 8px; align-content: start; }
+  .home-hero { flex-direction: row; align-items: center; }
+  .home-hero .mascot { width: 40%; order: -1; }
+  .bubble { font-size: 18px; }
+  .bubble::after { left: -10px; top: 50%; bottom: auto; transform: translateY(-50%) rotate(135deg); }
+  .mascot svg { max-height: 22vh; }
+  .welcome { font-size: 32px; }
+  .tile { grid-template-columns: 40px 1fr; min-height: 84px; padding: 10px; }
+  .tile svg { width: 38px; height: 38px; }
+  .tile b { font-size: 26px; }
+  .tile small { font-size: 12px; }
+  .tile-out, .tile-in { min-height: 100px; }
+  .howto li { font-size: 11px; padding: 6px; }
+  .howto li span { width: 30px; height: 30px; font-size: 26px; }
   button.big { min-height: 76px; font-size: 36px; }
   .flow { grid-template-columns: 1fr; height: auto; }
   .viewport { min-height: 0; aspect-ratio: 4 / 3; flex: none; }
