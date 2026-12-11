@@ -53,6 +53,21 @@ export class RemoteApi {
   setGroupMember(pin, group, andrew_id, remove = false) {
     return this.call('admin.setGroupMember', { pin, group, andrew_id, remove }).then(d => d.groups);
   }
+  leaderboard() { return this.call('leaderboard').then(d => d.scores); }
+  submitScore(name, score) { return this.call('submitScore', { name, score }); }
+}
+
+// Drone minigame leaderboard: kept in step with BOARD_SIZE / BOARD_NAME_MAX in Code.gs.
+export const BOARD_SIZE = 10;
+export const BOARD_NAME_MAX = 12;
+
+/** True if `score` would get onto `board` (best first). */
+export function qualifies(board, score) {
+  return score > 0 && (board.length < BOARD_SIZE || score > board[board.length - 1].score);
+}
+
+export function cleanBoardName(s) {
+  return String(s || '').toUpperCase().replace(/[^A-Z0-9 ._-]/g, '').replace(/\s+/g, ' ').trim().slice(0, BOARD_NAME_MAX);
 }
 
 export class ApiError extends Error {}
@@ -180,6 +195,20 @@ export class DemoApi {
     if (!remove) this.db.groups.push({ group, andrew_id });
     this.save();
     return this.groups();
+  }
+
+  async leaderboard() {
+    return [...(this.db.scores ??= [])]
+      .sort((a, b) => b.score - a.score || a.timestamp.localeCompare(b.timestamp)).slice(0, BOARD_SIZE);
+  }
+
+  async submitScore(name, score) {
+    name = cleanBoardName(name);
+    if (!name) throw new ApiError('name_required');
+    if (!qualifies(await this.leaderboard(), score)) return { added: false, scores: await this.leaderboard() };
+    this.db.scores.push({ name, score, timestamp: new Date().toISOString() });
+    this.save();
+    return { added: true, scores: await this.leaderboard() };
   }
 }
 

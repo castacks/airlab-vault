@@ -1,6 +1,8 @@
 // Hidden minigame (tap the mascot 7 times): fly a two-rotor drone to grab inventory hanging in the air.
 // Hold the left or right half of the screen (or ← / →) to power that rotor. Physics is a planar
 // birotor: each rotor pushes along the body's up axis, uneven thrust rotates it, gravity pulls down.
+// A crash that makes the shared top 10 asks for a leaderboard name.
+import { qualifies, cleanBoardName, BOARD_NAME_MAX } from './api.js';
 
 const G = 900;                 // px/s²
 const ROTOR_THRUST = 0.82 * G; // per rotor (acceleration it gives the whole craft); both ≈ 1.64 g
@@ -16,8 +18,14 @@ const ITEM = 46;               // item box size, px
 const ITEM_LIFE = 9;           // s before an uncollected item fades and moves
 const MAX_ITEMS = 3;
 const BEST_KEY = 'airlab.game.best';
+const NAME_KEY = 'airlab.game.name';
+const NAME_DELAY = 700;        // ms after a crash before the name form appears, so stray taps don't skip it
 
-export function startGame({ items = [], beep = () => {}, onExit = () => {} } = {}) {
+/**
+ * leaderboard: { load() → Promise<[{name, score}]>, submit(name, score) → Promise<{added, scores}> }.
+ * Without one (or while it can't be reached) the game runs with only the local best.
+ */
+export function startGame({ items = [], beep = () => {}, onExit = () => {}, leaderboard = null } = {}) {
   const root = document.createElement('div');
   root.className = 'game';
   root.innerHTML = `
@@ -25,6 +33,7 @@ export function startGame({ items = [], beep = () => {}, onExit = () => {} } = {
     <div class="game-hud"><span class="game-score">0</span><span class="game-best"></span>
       <button class="game-exit small ghost" aria-label="Exit">&#x2715;&#xFE0E;</button></div>
     <div class="game-msg"></div>
+    <div class="game-board" hidden></div>
     <div class="game-hint"><span>&#9664;&#xFE0E; LEFT ROTOR</span><span class="game-keys">KEYS: &#8592; &#8593; &#8594;</span><span>RIGHT ROTOR &#9654;&#xFE0E;</span></div>`;
   document.querySelector('.crt').append(root);
   const canvas = root.querySelector('canvas');
@@ -35,6 +44,11 @@ export function startGame({ items = [], beep = () => {}, onExit = () => {} } = {
 
   let W = 0, H = 0, raf = 0, last = 0, state, best = Number(localStorage.getItem(BEST_KEY) || 0);
   const held = { l: new Set(), r: new Set() };
+  const boardEl = root.querySelector('.game-board');
+  // null until loaded (or when offline): then no name is asked for
+  let board = null, nameTimer = 0;
+  const loadBoard = () => leaderboard?.load().then(b => { board = b; }).catch(() => {});
+  loadBoard();
 
   function resize() {
     const dpr = window.devicePixelRatio || 1;
@@ -47,7 +61,12 @@ export function startGame({ items = [], beep = () => {}, onExit = () => {} } = {
     state = {
       x: W / 2, y: H - 40, vx: 0, vy: 0, th: 0, w: 0, tl: 0, tr: 0,
       items: [], spawnIn: 0.8, t: 0, score: 0, over: false, landed: true, flash: '', flashT: 0, life: ITEM_LIFE,
+      entering: false,
     };
+    held.l.clear(); held.r.clear();
+    clearTimeout(nameTimer);
+    boardEl.hidden = true; boardEl.innerHTML = '';
+    root.classList.remove('has-board');
     root.querySelector('.game-msg').textContent = matchMedia('(pointer: fine)').matches ? 'HOLD ↑ (OR ← + →) TO TAKE OFF' : 'HOLD BOTH SIDES TO TAKE OFF';
     hud();
   }
@@ -129,7 +148,77 @@ export function startGame({ items = [], beep = () => {}, onExit = () => {} } = {
     beep(180, 300, 'sawtooth');
     if (s.score > best) { best = s.score; try { localStorage.setItem(BEST_KEY, String(best)); } catch { /* private mode */ } }
     hud();
-    root.querySelector('.game-msg').innerHTML = `CRASHED · ${s.score} CAUGHT<br><small>TAP TO FLY AGAIN</small>`;
+    const msg = root.querySelector('.game-msg');
+    if (board && qualifies(board, s.score)) {
+      s.entering = true;
+      msg.innerHTML = `CRASHED · ${s.score} CAUGHT<br><small>TOP 10!</small>`;
+      nameTimer = setTimeout(askName, NAME_DELAY);
+    } else {
+      msg.innerHTML = `CRASHED · ${s.score} CAUGHT<br><small>TAP TO FLY AGAIN</small>`;
+      showBoard();
+    }
+  }
+
+  function askName() {
+    const s = state;
+    root.classList.add('has-board');
+    boardEl.hidden = false;
+    boardEl.innerHTML = `
+      <form class="game-name">
+        <label>LEADERBOARD NAME</label>
+        <input maxlength="${BOARD_NAME_MAX}" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="done">
+        <div class="game-name-btns"><button type="button" class="small ghost game-skip">SKIP</button>
+          <button class="small primary game-save">SAVE</button></div>
+        <div class="game-name-err"></div>
+      </form>`;
+    const form = boardEl.querySelector('form');
+    const input = form.querySelector('input');
+    input.value = localStorage.getItem(NAME_KEY) || '';
+    input.addEventListener('input', () => { input.value = input.value.toUpperCase(); });
+    input.focus();
+    input.select();
+    const done = (mine) => {
+      s.entering = false;
+      root.querySelector('.game-msg').innerHTML = `CRASHED · ${s.score} CAUGHT<br><small>TAP TO FLY AGAIN</small>`;
+      showBoard(mine);
+    };
+    form.querySelector('.game-skip').addEventListener('click', () => done());
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const name = cleanBoardName(input.value);
+      if (!name) { input.focus(); return; }
+      try { localStorage.setItem(NAME_KEY, name); } catch { /* private mode */ }
+      form.querySelectorAll('button, input').forEach(el => { el.disabled = true; });
+      try {
+        const res = await leaderboard.submit(name, s.score);
+        board = res.scores;
+        if (state !== s) return; // already flying again
+        beep(1318, 90);
+        done(res.added ? board.find(r => r.name === name && r.score === s.score) : null);
+      } catch {
+        if (state !== s) return;
+        form.querySelectorAll('button, input').forEach(el => { el.disabled = false; });
+        form.querySelector('.game-name-err').textContent = "COULDN'T SAVE · TRY AGAIN OR SKIP";
+      }
+    });
+  }
+
+  /** Top 10 under the crash message; `mine` is the row to highlight. */
+  function showBoard(mine) {
+    if (!board?.length) return;
+    root.classList.add('has-board');
+    boardEl.hidden = false;
+    boardEl.innerHTML = '<h3>TOP 10</h3><ol></ol>';
+    const ol = boardEl.querySelector('ol');
+    board.forEach((r, i) => {
+      const li = document.createElement('li');
+      if (r === mine) li.className = 'mine';
+      const [rank, name, score] = ['span', 'span', 'span'].map(t => li.appendChild(document.createElement(t)));
+      rank.textContent = String(i + 1).padStart(2, ' ');
+      name.textContent = r.name;
+      score.textContent = r.score;
+      ol.append(li);
+    });
   }
 
   function drawDrone(s) {
@@ -208,6 +297,7 @@ export function startGame({ items = [], beep = () => {}, onExit = () => {} } = {
   function press(e) {
     e.preventDefault();
     if (e.target.closest('.game-exit')) return;
+    if (state.entering) return;
     if (state.over) { reset(); return; }
     (e.clientX < W / 2 ? held.l : held.r).add(e.pointerId);
   }
@@ -215,18 +305,21 @@ export function startGame({ items = [], beep = () => {}, onExit = () => {} } = {
   // ← / A = left rotor, → / D = right rotor, ↑ / W / Space = both. Each key holds its own claim on a rotor.
   const KEYS = { arrowleft: ['l'], a: ['l'], arrowright: ['r'], d: ['r'], arrowup: ['l', 'r'], w: ['l', 'r'], ' ': ['l', 'r'] };
   function key(e, down) {
+    // typing a leaderboard name: leave the keys to the input
+    if (e.target.closest?.('.game-name')) return;
     const k = e.key.toLowerCase();
     if (k === 'escape' && down) { exit(); return; }
     const sides = KEYS[k];
     if (!sides) return;
     e.preventDefault();
-    if (down && !e.repeat && state.over) { reset(); return; }
+    if (down && !e.repeat && state.over) { if (!state.entering) reset(); return; }
     for (const side of sides) held[side][down ? 'add' : 'delete'](`key:${k}`);
   }
   const kd = (e) => key(e, true), ku = (e) => key(e, false);
 
   function exit() {
     cancelAnimationFrame(raf);
+    clearTimeout(nameTimer);
     removeEventListener('resize', resize);
     removeEventListener('keydown', kd);
     removeEventListener('keyup', ku);
@@ -235,7 +328,7 @@ export function startGame({ items = [], beep = () => {}, onExit = () => {} } = {
   }
 
   const block = (e) => e.preventDefault();
-  root.addEventListener('touchstart', (e) => { if (!e.target.closest('.game-exit')) e.preventDefault(); }, { passive: false });
+  root.addEventListener('touchstart', (e) => { if (!e.target.closest('.game-exit, .game-name')) e.preventDefault(); }, { passive: false });
   root.addEventListener('touchmove', block, { passive: false });
   root.addEventListener('contextmenu', block);
   root.addEventListener('selectstart', block);

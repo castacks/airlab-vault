@@ -55,6 +55,7 @@ the log records both people. Any checkout can carry a free-text note.
 | `Groups` | group, andrew_id (one row per membership) |
 | `Kiosks` | kiosk_id + token for registered devices (optional while any device is allowed) |
 | `Logs` | admin audit trail: items created/edited/deleted (full copy), group changes. Not read by the app |
+| `Leaderboard` | drone minigame high scores: timestamp, name, score, kiosk_id (only top-10 runs are written) |
 
 `Movements` is the source of truth; `Items` is updated in the same locked operation.
 
@@ -94,3 +95,5 @@ polyfill from jsDelivr. A code held in view counts once; it must leave the view 
 ## Easter egg
 Tap the mascot 7 times quickly for a two-rotor drone game: hold the left/right half of the screen (or ←/→,
 ↑ for both) to power each rotor and fly to the items hanging in the air.
+A crash that makes the shared **top 10** asks for a leaderboard name (up to 12 characters, remembered on the device);
+scores go to the `Leaderboard` tab and the board is shown after every crash. Offline, the game keeps only the local best.

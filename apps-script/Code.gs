@@ -26,13 +26,18 @@ const SHEETS = {
   Kiosks: ['kiosk_id', 'token', 'default_location', 'last_seen'],
   // Audit trail for admin changes (item edits, deletions, group changes). Never read by the app.
   Logs: ['timestamp', 'event', 'serial', 'kiosk_id', 'details'],
+  // Drone minigame high scores. Only runs that make the current top 10 are written.
+  Leaderboard: ['timestamp', 'name', 'score', 'kiosk_id'],
 };
 // Serials are "AL-<n>"; the prefix distinguishes our labels from other barcodes on an item.
 const SERIAL_PREFIX = 'AL-';
 // Members of this group may check out on behalf of someone else and ignore item group limits.
 const STAFF_GROUP = 'staff';
 // Bump when SHEETS changes so deployed copies add the new tabs/columns on their next request.
-const SCHEMA_VERSION = '2';
+const SCHEMA_VERSION = '3';
+// Drone minigame leaderboard size and name length.
+const BOARD_SIZE = 10;
+const BOARD_NAME_MAX = 12;
 
 // ---------------------------------------------------------------- entry points
 
@@ -77,6 +82,8 @@ const ACTIONS = {
     const item = Object.assign({}, req.item, { status: undefined, added_by: by });
     return { item: saveItem_(item, req.photo, req.thumb, true, kiosk) };
   },
+  leaderboard: () => ({ scores: leaderboard_() }),
+  submitScore: (req, kiosk) => submitScore_(req.name, req.score, kiosk),
   'admin.verify': (req) => { checkPin_(req.pin); return {}; },
   'admin.saveItem': (req, kiosk) => {
     checkPin_(req.pin);
@@ -252,6 +259,43 @@ function recent_(limit, serial) {
   });
   if (serial) out = out.filter(m => normalizeSerial_(m.serial) === normalizeSerial_(serial));
   return out.slice(0, limit);
+}
+
+// ---------------------------------------------------------------- minigame leaderboard
+
+/** Top BOARD_SIZE scores, best first; ties keep the earlier run ahead. */
+function leaderboard_() {
+  return rows_('Leaderboard')
+    .map(r => ({ name: String(r.name), score: Number(r.score) || 0, timestamp: r.timestamp }))
+    .sort((a, b) => b.score - a.score || String(a.timestamp).localeCompare(String(b.timestamp)))
+    .slice(0, BOARD_SIZE);
+}
+
+/** True if `score` would get onto the board (beats the last place, or the board isn't full). */
+function qualifies_(board, score) {
+  return score > 0 && (board.length < BOARD_SIZE || score > board[board.length - 1].score);
+}
+
+function submitScore_(name, score, kiosk) {
+  name = cleanBoardName_(name);
+  score = Math.floor(Number(score));
+  if (!name) throw new Error('name_required');
+  if (!isFinite(score) || score < 1 || score > 9999) throw new Error('bad_score');
+  const lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    const board = leaderboard_();
+    if (!qualifies_(board, score)) return { added: false, scores: board };
+    append_('Leaderboard', { timestamp: new Date(), name: name, score: score, kiosk_id: kiosk.id });
+    return { added: true, scores: leaderboard_() };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Uppercase letters, digits, space and a little punctuation; trimmed to BOARD_NAME_MAX. */
+function cleanBoardName_(s) {
+  return String(s || '').toUpperCase().replace(/[^A-Z0-9 ._-]/g, '').replace(/\s+/g, ' ').trim().slice(0, BOARD_NAME_MAX);
 }
 
 // ---------------------------------------------------------------- admin

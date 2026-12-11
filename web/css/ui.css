@@ -202,6 +202,19 @@ body.kiosk .crt { grid-template-rows: auto 1fr; }
 .game-msg { position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); font: 40px/1.1 var(--font-big); text-align: center; }
 .game-msg small { font-size: 24px; color: var(--fg-dim); }
 @media (pointer: coarse) { .game-keys { display: none; } }
+.game.has-board .game-msg { top: 16%; }
+.game-board { position: absolute; left: 50%; top: 26%; transform: translateX(-50%); width: min(420px, 90vw); max-height: 64%; overflow: auto;
+  padding: 12px 18px; border: 2px solid var(--fg-dim); background: rgb(3 18 8 / .88); pointer-events: none; }
+.game-board h3 { margin: 0 0 6px; font: 28px var(--font-big); letter-spacing: .1em; text-align: center; }
+.game-board ol { list-style: none; margin: 0; padding: 0; font: 26px/1.15 var(--font-big); }
+.game-board li { display: grid; grid-template-columns: 2.2ch 1fr auto; gap: 12px; white-space: pre; }
+.game-board li.mine { background: var(--fg); color: var(--bg); text-shadow: none; }
+.game-name { pointer-events: auto; display: grid; gap: 10px; }
+.game-name label { font-size: 14px; letter-spacing: .1em; color: var(--fg-dim); }
+.game .game-name input { -webkit-user-select: text; user-select: text; font: 32px var(--font-big); letter-spacing: .12em; text-transform: uppercase; }
+.game-name-btns { display: flex; gap: 10px; }
+.game-name-btns button { flex: 1; }
+.game-name-err { color: var(--bad); font-size: 14px; min-height: 1em; }
 .game-hint { position: absolute; left: 0; right: 0; bottom: 18px; display: flex; justify-content: space-between; padding: 0 22px; color: var(--fg-dim); font-size: 14px; letter-spacing: .1em; pointer-events: none; }
 
 /* ---- idle countdown ---- */

@@ -1042,6 +1042,7 @@ mascot.el.addEventListener('click', () => {
   startGame({
     items: catalog.items,
     beep: (f, ms, type) => beep(f, ms, type),
+    leaderboard: { load: () => api.leaderboard(), submit: (name, score) => api.submitScore(name, score) },
     onExit: () => { bumpActivity(); if (currentView() === 'session') startCamera(); },
   });
 });
